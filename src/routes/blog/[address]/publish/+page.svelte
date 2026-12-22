@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { apiFetch, apiUrl } from '$lib/api';
+  import { publishBlog } from '$lib/blog';
   export let data: { address: string };
   const address = data?.address ?? '';
   $: pageTitle = `${address} - Publish - IMIM 2.0`;
@@ -12,48 +12,7 @@
     statusMsg = 'Starting publication to network...';
 
     try {
-      // 1. GET PNR
-      statusMsg = 'Retrieving latest PNR...';
-      const pnrGetRes = await apiFetch(apiUrl('pnr', address), {
-        headers: { 'accept': 'application/json' }
-      });
-      if (!pnrGetRes.ok) {
-        throw new Error(`Failed to get PNR (${pnrGetRes.status})`);
-      }
-      const pnrData = await pnrGetRes.json();
-      const immutableAddress = pnrData.records?.[""]?.address;
-
-      if (!immutableAddress) {
-        throw new Error('Could not find immutable address in PNR record');
-      }
-
-      // 2. PUT PNR (network)
-      statusMsg = 'Persisting PNR to network...';
-      const pnrPutRes = await apiFetch(apiUrl('pnr', address), {
-        method: 'PUT',
-        headers: {
-          'accept': 'application/json',
-          'x-store-type': 'network',
-          'content-type': 'application/json'
-        },
-        body: JSON.stringify(pnrData)
-      });
-      if (!pnrPutRes.ok) {
-        throw new Error(`Failed to persist PNR to network (${pnrPutRes.status})`);
-      }
-
-      // 3. POST Archive (network)
-      statusMsg = 'Persisting archive to network...';
-      const archivePostRes = await apiFetch(apiUrl('archive', immutableAddress), {
-        method: 'POST',
-        headers: {
-          'x-store-type': 'network'
-        }
-      });
-      if (!archivePostRes.ok) {
-        throw new Error(`Failed to persist archive to network (${archivePostRes.status})`);
-      }
-
+      await publishBlog(address, (status) => (statusMsg = status));
       statusMsg = 'Publishing successful! Your blog will soon be on the Autonomi network.';
     } catch (err: any) {
       statusMsg = `Error: ${err.message || String(err)}`;
