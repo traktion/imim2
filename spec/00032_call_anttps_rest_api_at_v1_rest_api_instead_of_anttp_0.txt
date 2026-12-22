@@ -1,0 +1,46 @@
+As an IMIM user
+I want IMIM to call AntTP's REST API at its new host
+So that it works with the latest AntTP, which has removed `/anttp-0`
+
+## Background
+
+AntTP has moved its REST API from the `/anttp-0` path on every host to its own reserved host, `anttp://v1.rest.api` (`http://v1.rest.api` through the AntTP proxy). `/anttp-0` was removed with no alias, so IMIM doesn't work with the latest AntTP until it is updated (traktion/AntTP#251).
+
+The API is now a different origin from IMIM, so calls become cross-origin and are subject to CORS. For now, AntTP only lets the origins in `--cors-allowed-origins` use the API, so it must be started with the origin that IMIM is opened from, e.g. `--cors-allowed-origins http://imim` (with `http://`, even in chromium-anttp). Writes may also be held until the user approves IMIM (traktion/AntTP#302).
+
+## Calls to update
+
+- `src/lib/comments.ts`: `GET`/`POST /anttp-0/binary/key_value/{bucket}/{object}` (and `comments.test.ts`). The key/value API itself has been removed (traktion/AntTP#329), so comments won't work at the new host either, until #33 replaces these calls
+- `src/routes/blog/[address]/write/+page.svelte`: `GET`/`PUT /anttp-0/pnr/{name}`, `PUT /anttp-0/multipart/archive/{address}`
+- `src/routes/blog/[address]/publish/+page.svelte`: `GET`/`PUT /anttp-0/pnr/{name}`, `POST /anttp-0/archive/{address}`
+- `vite.config.ts`: the `/anttp-0` dev proxy
+
+## Proposal
+
+- Keep the API base URL in one constant, set to the scheme-relative `//v1.rest.api`, and build every call from it. It takes the page's scheme, so it works in both modes:
+  - in chromium-anttp the page is `anttp://…`, so calls go to `anttp://v1.rest.api`
+  - in a normal browser using AntTP as its proxy, the page is `http://…`, so calls go to `http://v1.rest.api`
+
+  Don't hard-code a scheme. `anttp://` fails in normal browsers. `http://` works in chromium-anttp, but it sends `Origin` as `anttp://…` instead of `http://…`, unlike every other request.
+- In development, run the browser through the AntTP proxy instead of the `/anttp-0` dev proxy, so `//v1.rest.api` reaches AntTP. Add the development server's origin (e.g. `http://localhost:5173`) to `--cors-allowed-origins`.
+- When the API can't be reached or CORS blocks it, say what to check, including the origin to allow. Describe `--cors-allowed-origins` in the README.
+- Until #33, say that comments aren't available when one can't be posted. Also fix "Loading comments..." being shown forever when there are none, which hides "Write a comment".
+
+Writes that are held for approval, and the progress of queued writes, are in #36.
+
+Given IMIM is loaded through AntTP
+When it writes an article or publishes
+Then every API call goes to `//v1.rest.api` on the page's own scheme, and none to `/anttp-0`
+
+Given IMIM's origin isn't allowed to use the API
+When it calls the API
+Then the error says to check `--cors-allowed-origins`, and names the origin
+
+Given an article has no comments
+When it is opened
+Then "No comments yet." is shown, with the link to write one
+
+## Done when
+
+- No `/anttp-0` references remain in code, tests or config.
+- Writing and publishing articles work against the latest AntTP. Comments are left to #33.

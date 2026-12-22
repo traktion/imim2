@@ -1,4 +1,5 @@
 import { marked } from 'marked';
+import { apiFetch, apiUrl } from './api';
 
 export interface Comment {
   text: string;
@@ -64,11 +65,16 @@ export async function publishComment(
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const commentKey = getCommentKey(address, path, currentIndex + 1);
-    const res = await fetchFn(`/anttp-0/binary/key_value/${commentKey}/msg1`, {
+    const res = await apiFetch(apiUrl('binary', 'key_value', commentKey, 'msg1'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
       body: commentText
-    });
+    }, fetchFn);
+
+    // AntTP has removed its key/value API. Comments will be stored in PNR zones instead (#33)
+    if (res.status === 404) {
+      return { success: false, error: 'Comments are not available with this version of AntTP yet' };
+    }
 
     if (!res.ok) {
       const errorText = await res.text().catch(() => 'No error body');
@@ -98,11 +104,11 @@ export async function getComments(
     // Fetch batch of key_value entries in parallel
     const kvPromises = batchIndices.map(async (idx) => {
       const commentKey = getCommentKey(address, path, idx);
-      const res = await fetchFn(`/anttp-0/binary/key_value/${commentKey}/msg1`, {
+      const res = await apiFetch(apiUrl('binary', 'key_value', commentKey, 'msg1'), {
         headers: { 
           'accept': 'application/octet-stream'
         }
-      });
+      }, fetchFn);
       if (res.ok) {
         const text = await res.text();
         return { index: idx, text, found: true };

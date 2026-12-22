@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiFetch, apiUrl } from '$lib/api';
   export let data: { address: string };
   const address = data?.address ?? '';
   $: pageTitle = `${address} - Publish - IMIM 2.0`;
@@ -13,7 +14,7 @@
     try {
       // 1. GET PNR
       statusMsg = 'Retrieving latest PNR...';
-      const pnrGetRes = await fetch(`/anttp-0/pnr/${address}`, {
+      const pnrGetRes = await apiFetch(apiUrl('pnr', address), {
         headers: { 'accept': 'application/json' }
       });
       if (!pnrGetRes.ok) {
@@ -28,7 +29,7 @@
 
       // 2. PUT PNR (network)
       statusMsg = 'Persisting PNR to network...';
-      const pnrPutRes = await fetch(`/anttp-0/pnr/${address}`, {
+      const pnrPutRes = await apiFetch(apiUrl('pnr', address), {
         method: 'PUT',
         headers: {
           'accept': 'application/json',
@@ -43,7 +44,7 @@
 
       // 3. POST Archive (network)
       statusMsg = 'Persisting archive to network...';
-      const archivePostRes = await fetch(`/anttp-0/archive/${immutableAddress}`, {
+      const archivePostRes = await apiFetch(apiUrl('archive', immutableAddress), {
         method: 'POST',
         headers: {
           'x-store-type': 'network'

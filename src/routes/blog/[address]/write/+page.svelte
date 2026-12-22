@@ -1,5 +1,6 @@
 <script lang="ts">
   import { htmlToMarkdown, markdownToHtml } from '$lib/markdown';
+  import { apiFetch, apiUrl } from '$lib/api';
   import FormatButtonGroup from '$lib/FormatButtonGroup.svelte';
   export let data: { address: string };
   let address = '';
@@ -57,7 +58,7 @@ Images: ![alt](http://traktion/markdown-article.png)`;
 
     try {
       // 1. Resolve name to immutable address
-      const pnrRes = await fetch(`/anttp-0/pnr/${address}`, {
+      const pnrRes = await apiFetch(apiUrl('pnr', address), {
         headers: { 'accept': 'application/json' }
       });
       if (!pnrRes.ok) {
@@ -78,7 +79,7 @@ Images: ![alt](http://traktion/markdown-article.png)`;
       const file = new File([contentToSave], uploadPath, { type: 'text/markdown' });
       fd.append('files', file, file.name);
       
-      const uploadRes = await fetch(`/anttp-0/multipart/archive/${immutableAddress}`, {
+      const uploadRes = await apiFetch(apiUrl('multipart', 'archive', immutableAddress), {
         method: 'PUT',
         headers: { 
           'accept': 'application/json',
@@ -105,7 +106,7 @@ Images: ![alt](http://traktion/markdown-article.png)`;
         updatedPnrData.records[""].address = updatedImmutableAddress;
       }
 
-      const updatePnrRes = await fetch(`/anttp-0/pnr/${address}`, {
+      const updatePnrRes = await apiFetch(apiUrl('pnr', address), {
         method: 'PUT',
         headers: { 
           'accept': 'application/json',
