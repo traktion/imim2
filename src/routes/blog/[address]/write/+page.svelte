@@ -1,6 +1,6 @@
 <script lang="ts">
   import { htmlToMarkdown, markdownToHtml } from '$lib/markdown';
-  import { apiFetch, apiUrl } from '$lib/api';
+  import { saveArticle } from '$lib/blog';
   import FormatButtonGroup from '$lib/FormatButtonGroup.svelte';
   export let data: { address: string };
   let address = '';
@@ -51,76 +51,13 @@ Images: ![alt](http://traktion/markdown-article.png)`;
 
   async function submit(e: Event) {
     e.preventDefault();
-    statusMsg = 'Resolving address...';
 
     // Determine content to save (convert HTML -> Markdown if needed)
     const contentToSave = editor === 'wysiwyg' ? htmlToMarkdown(wysiwygHtml) : content;
 
     try {
-      // 1. Resolve name to immutable address
-      const pnrRes = await apiFetch(apiUrl('pnr', address), {
-        headers: { 'accept': 'application/json' }
-      });
-      if (!pnrRes.ok) {
-        statusMsg = `Failed to resolve address (${pnrRes.status})`;
-        return;
-      }
-      const pnrData = await pnrRes.json();
-      const immutableAddress = pnrData.records?.[""]?.address;
-      if (!immutableAddress) {
-        statusMsg = 'Could not find immutable address in PNR response';
-        return;
-      }
-
-      // 2. Upload article
-      statusMsg = 'Uploading article...';
-      const fd = new FormData();
-      const uploadPath = path || 'hello-world.md';
-      const file = new File([contentToSave], uploadPath, { type: 'text/markdown' });
-      fd.append('files', file, file.name);
-      
-      const uploadRes = await apiFetch(apiUrl('multipart', 'archive', immutableAddress), {
-        method: 'PUT',
-        headers: { 
-          'accept': 'application/json',
-          'x-store-type': 'disk'
-        },
-        body: fd
-      });
-      
-      if (!uploadRes.ok) {
-        statusMsg = `Upload failed (${uploadRes.status})`;
-        return;
-      }
-      const uploadData = await uploadRes.json();
-      const updatedImmutableAddress = uploadData.address;
-      if (!updatedImmutableAddress) {
-        statusMsg = 'Could not find updated immutable address in upload response';
-        return;
-      }
-
-      // 3. Update PNR pointer
-      statusMsg = 'Updating pointer...';
-      const updatedPnrData = { ...pnrData };
-      if (updatedPnrData.records?.[""]) {
-        updatedPnrData.records[""].address = updatedImmutableAddress;
-      }
-
-      const updatePnrRes = await apiFetch(apiUrl('pnr', address), {
-        method: 'PUT',
-        headers: { 
-          'accept': 'application/json',
-          'x-store-type': 'disk',
-          'content-type': 'application/json'
-        },
-        body: JSON.stringify(updatedPnrData)
-      });
-
-      if (!updatePnrRes.ok) {
-        statusMsg = `Failed to update pointer (${updatePnrRes.status})`;
-      } else {
-        statusMsg = 'Article created and pointer updated successfully';
-      }
+      await saveArticle(address, path || 'hello-world.md', contentToSave, (status) => (statusMsg = status));
+      statusMsg = 'Article created and pointer updated successfully';
     } catch (err: any) {
       statusMsg = 'Error: ' + (err?.message || String(err));
     }

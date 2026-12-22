@@ -1,0 +1,27 @@
+As an AntTP client
+I want to call the archive endpoint directly with an unresolved name
+So that it is simpler code now that the API capabilities have been improved
+
+Given a blog is opened by its name
+When an article is written
+Then it is added with PUT //v1.rest.api/multipart/archive/{name}, without looking up the address of the blog first
+And the name is pointed at the new archive with PATCH //v1.rest.api/pnr/{name}, which keeps the other records of the zone
+
+Given a blog is opened by its name
+When it is published
+Then its archive is sent to the network with POST //v1.rest.api/archive/{name}
+And the name is then pointed at the address in the response, with PATCH //v1.rest.api/pnr/{name}
+
+Given the archive is refused
+When an article is written, or the blog is published
+Then the name is not changed
+
+Given a blog is opened by its address
+When an article is written, or the blog is published
+Then nothing is sent, and the error says to open the blog by its name
+
+Implementation Notes
+
+- The calls are in src/lib/blog.ts, which the write and publish pages share
+- PATCH replaces the whole record of the bare name, so its TTL is set to 60 seconds, the default of AntTP's MCP tools
+- Waiting for the archive to be stored on the network before the name is changed is in #36
