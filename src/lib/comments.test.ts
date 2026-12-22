@@ -6,7 +6,7 @@ describe('comments utility', () => {
     it('successfully publishes a comment', async () => {
       const mockFetch = vi.fn()
         .mockImplementation(async (url, init) => {
-          if (url === '/anttp-0/binary/key_value/imim_blog_article_comment1/msg1') {
+          if (url === '//v1.rest.api/binary/key_value/imim_blog_article_comment1/msg1') {
             return { ok: true };
           }
           return { ok: false };
@@ -14,7 +14,7 @@ describe('comments utility', () => {
 
       const result = await publishComment('blog', 'article.md', 'Hello', 0, mockFetch as any);
       expect(result.success).toBe(true);
-      expect(mockFetch).toHaveBeenCalledWith('/anttp-0/binary/key_value/imim_blog_article_comment1/msg1', expect.objectContaining({
+      expect(mockFetch).toHaveBeenCalledWith('//v1.rest.api/binary/key_value/imim_blog_article_comment1/msg1', expect.objectContaining({
         method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream' },
         body: 'Hello'
@@ -27,6 +27,26 @@ describe('comments utility', () => {
       expect(result.success).toBe(false);
       expect(result.error).toContain('Failed to create comment');
       expect(result.error).toContain('500 Error');
+    });
+  });
+
+  it('says that comments are not available when AntTP has no key/value API', async () => {
+    const mockFetch = vi.fn().mockResolvedValue({ ok: false, status: 404 });
+    const result = await publishComment('blog', 'article.md', 'Hello', 0, mockFetch as any);
+    expect(result).toEqual({ success: false, error: 'Comments are not available with this version of AntTP yet' });
+  });
+
+  describe('getComments', () => {
+    it('finishes without comments when none are found', async () => {
+      const onComment = vi.fn();
+      await getComments('blog', 'article.md', onComment, vi.fn().mockResolvedValue({ ok: false, status: 404 }) as any);
+      expect(onComment).not.toHaveBeenCalled();
+    });
+
+    it('rejects when the API is blocked', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const mockFetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
+      await expect(getComments('blog', 'article.md', vi.fn(), mockFetch as any)).rejects.toThrow('--cors-allowed-origins');
     });
   });
 
@@ -73,10 +93,10 @@ describe('comments utility', () => {
   it('fetches comments in batches and calls onComment', async () => {
     const mockFetch = vi.fn()
       .mockImplementation(async (url) => {
-        if (url === '/anttp-0/binary/key_value/imim_blog_article_comment1/msg1') {
+        if (url === '//v1.rest.api/binary/key_value/imim_blog_article_comment1/msg1') {
           return { ok: true, text: async () => 'Comment 1' };
         }
-        if (url === '/anttp-0/binary/key_value/imim_blog_article_comment2/msg1') {
+        if (url === '//v1.rest.api/binary/key_value/imim_blog_article_comment2/msg1') {
           return { ok: true, text: async () => 'Comment 2' };
         }
         return { ok: false, status: 404 };
@@ -96,9 +116,9 @@ describe('comments utility', () => {
     expect(receivedComments[1].loading).toBe(false);
     
     // It should have tried to fetch 2 entries for the first batch
-    expect(mockFetch).toHaveBeenCalledWith('/anttp-0/binary/key_value/imim_blog_article_comment1/msg1', expect.anything());
-    expect(mockFetch).toHaveBeenCalledWith('/anttp-0/binary/key_value/imim_blog_article_comment2/msg1', expect.anything());
+    expect(mockFetch).toHaveBeenCalledWith('//v1.rest.api/binary/key_value/imim_blog_article_comment1/msg1', expect.anything());
+    expect(mockFetch).toHaveBeenCalledWith('//v1.rest.api/binary/key_value/imim_blog_article_comment2/msg1', expect.anything());
     // Since we found comment2, it should continue to the next batch
-    expect(mockFetch).toHaveBeenCalledWith('/anttp-0/binary/key_value/imim_blog_article_comment3/msg1', expect.anything());
+    expect(mockFetch).toHaveBeenCalledWith('//v1.rest.api/binary/key_value/imim_blog_article_comment3/msg1', expect.anything());
   });
 });

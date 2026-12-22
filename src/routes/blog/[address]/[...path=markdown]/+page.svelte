@@ -11,6 +11,7 @@
 
   let comments: Comment[] = [];
   let commentsLoading = true;
+  let commentsError = '';
 
   let isWritingComment = false;
   let newCommentText = '';
@@ -21,9 +22,10 @@
     loadComments();
   });
 
-  function loadComments() {
+  async function loadComments() {
+    commentsError = '';
     try {
-      getComments(data.address, data.path, (comment) => {
+      await getComments(data.address, data.path, (comment) => {
         // Find if this comment already exists (by address)
         const existingIdx = comments.findIndex(c => c.address === comment.address);
         if (existingIdx !== -1) {
@@ -31,10 +33,11 @@
         } else {
           comments = [...comments, comment];
         }
-        commentsLoading = false;
       });
     } catch (e) {
       console.error('Failed to load comments', e);
+      commentsError = (e as Error).message;
+    } finally {
       commentsLoading = false;
     }
   }
@@ -91,6 +94,9 @@
       {#if commentsLoading && comments.length === 0}
         <p class="text-sky-600 italic">Loading comments...</p>
       {:else}
+        {#if commentsError}
+          <p class="text-red-600 text-sm">{commentsError}</p>
+        {/if}
         <div class="space-y-4">
           {#each comments as comment}
             {#if comment.loading || comment.text}
@@ -109,7 +115,7 @@
               </div>
             {/if}
           {:else}
-            {#if !commentsLoading}
+            {#if !commentsLoading && !commentsError}
               <p class="text-sky-600 italic">No comments yet.</p>
             {/if}
           {/each}

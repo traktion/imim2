@@ -45,7 +45,24 @@ npm run preview
 
 ## AntTP proxy requirement
 
-To resolve addresses and publish content, ensure a local AntTP instance is running and your browser is configured to proxy AntTP endpoints locally. Without this, network operations in the app will fail.
+To resolve addresses and publish content, run a local AntTP instance and set it as the HTTP proxy of your browser (`localhost:18888` by default). chromium-anttp does this already. Without it, network operations in the app will fail.
+
+IMIM calls AntTP's REST API at `//v1.rest.api`, a host that only exists inside AntTP. This needs an AntTP build that has the API there, rather than at `/anttp-0`.
+
+### Allow IMIM to use the API
+
+The API is on another origin than IMIM, and AntTP only lets the origins that you list use it from a browser. Start AntTP with the origin that you open IMIM from:
+
+```bash
+anttp --cors-allowed-origins http://localhost:5173,http://<IMIM2_HOST>
+```
+
+- `http://localhost:5173` is the Vite dev server. Browsers don't usually send `localhost` through a proxy, so the page comes from Vite and the API calls go to AntTP.
+- `<IMIM2_HOST>` is the name or address that IMIM is opened with. An address changes with each release of IMIM, so the new one must be listed again.
+- Use `http://`, also in chromium-anttp.
+- Only list origins that you trust, as they can spend from your wallet.
+
+Browsing blogs works without this, but writing, publishing and comments don't.
 
 ## About and documentation
 
