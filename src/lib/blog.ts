@@ -69,7 +69,7 @@ async function archiveAddress(res: Response, error: string): Promise<string> {
   return address;
 }
 
-/** Points the bare name at an archive. The other records of its zone are kept, and whether it is signed. */
+/** Points the bare name at an archive. The other records of its PNR are kept, and whether it is signed. */
 async function updatePointer(name: string, address: string, storeType: StoreType, fetchFn: typeof fetch) {
   const res = await apiFetch(apiUrl('pnr', name), {
     method: 'PATCH',

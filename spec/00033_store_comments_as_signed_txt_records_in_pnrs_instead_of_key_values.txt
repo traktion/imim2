@@ -1,0 +1,101 @@
+As a blog reader
+I want comments to be stored as signed TXT records in PNRs
+So that they work with the latest AntTP, and show which identity wrote them
+
+## Background
+
+Comments use AntTP's key/value API (#28), which has been removed (traktion/AntTP#329). PNRs do the same job: a PNR can hold text in `TXT` records (traktion/AntTP#331), and be signed by its author's identity (traktion/AntTP#333). One signature covers every record in the PNR.
+
+## Proposal
+
+Each comment is a PNR of its own, numbered in the order that they were added. This is closest to the key/value version (#28), which AntTP also stored as a PNR for each comment:
+
+```
+imim-<article hash>-1   Alice's comment
+imim-<article hash>-2   Bob's comment
+imim-<article hash>-3   Alice's second comment
+```
+
+- **Order:** comments are in order of their numbers. Names are first come, first served, and can't be given to someone else, so a later comment can't be put before an earlier one. The time that an author gives can be false, so it is only shown.
+- **Names:** the current keys (`imim_{blog}_{article}_comment{n}`) aren't valid PNR names, which are up to 63 letters, digits, `-` or `.`. Use the first 32 hex characters of the SHA-256 of the blog name and article path, with a separator that neither can contain.
+  - **Blog name:** the PNR name that the blog is opened with, from the page's URL, in lower case, as browsers use lower case for host names. Don't use the blog's address, which changes whenever an article is added or updated. A blog with several names has a thread for each.
+  - **Article path:** the whole path, not only the file name as now, so that `a/intro.md` and `b/intro.md` don't share a thread. Moving or renaming an article starts a new one.
+- **Namespace:** use the public one (the default), so that each comment can be opened on its own, e.g. `anttp://imim-<article hash>-2`. The names are long and specific enough not to clash with others by accident.
+- **Mutable:** the PNRs are mutable, so that authors can change their comments (#37). A changed comment keeps its place, and is marked as edited when the `version` of its PNR is more than 0. Permanent comments, e.g. an immutable PNR with an `A` record that leads to a chunk, are left for later.
+- **Record:** the PNR has one `TXT` record, for its bare name. It is JSON with the `text`, the `time` it was written, and `reply_to`, the PNR of the comment it replies to, if any.
+
+The PNR's signature covers its name, so comments can't be copied to another article. AntTP only verifies it if `x-signer-public-key` is sent (traktion/AntTP#351): `declared` verifies it with the identity that the PNR says signed it. AntTP 0.27.34 and 0.27.35 always verify it, and take `declared` for another signer, so they are asked again without the header.
+
+Given an article is opened
+When its comments are loaded
+Then the PNRs are read with `GET //v1.rest.api/pnr/{name}` and `x-signer-public-key: declared`, from 1 until several in a row aren't found, so that one failed upload doesn't end the thread
+And the comments are shown in order of their numbers, with replies under their parents
+
+Given a blog is opened by its address (64 hex characters, which can't be a PNR name)
+When an article is opened
+Then no comments are loaded, and it says to open the blog by its name to see them
+
+Given I publish a comment
+When AntTP accepts it
+Then a mutable PNR is created with the next free number, with `is_signed: true`
+
+Given someone else has taken that number
+When my PNR is refused by AntTP, or later by the network
+Then the next number is tried
+
+Given my comment has not reached the network after 2 minutes
+When I am waiting for it
+Then I am told that it is still being sent
+
+Given a comment says that it replies to a later one, or to one that isn't shown
+When comments are loaded
+Then it is shown with the others, not as a reply
+
+Given AntTP has no current identity for the app key
+When I publish a comment
+Then I am told that comments need an identity, and nothing is published
+
+Given a PNR isn't signed, or its signature isn't valid
+When comments are loaded
+Then its comment is skipped, and the PNRs after it are still read
+
+Given AntTP refuses a PNR with a `403`, as the reader has blocked its identity (traktion/AntTP#363)
+When comments are loaded
+Then it is skipped, and the PNRs after it are still read
+
+Given a record isn't valid JSON, or is too long
+When comments are loaded
+Then it is skipped, and the others are shown
+
+## To work out
+
+- Whether to read comments as content instead, e.g. `http://imim-<article hash>-2/`. Any origin can read content (traktion/AntTP#307), so readers wouldn't have to allow IMIM in `--cors-allowed-origins`. It needs the signer in the headers (traktion/AntTP#361). Use the API for now. traktion/AntTP#302 plans to open its reads to any origin.
+- How many PNRs to read at once, for articles with long threads. It is four for now, up to 1,000 comments.
+- Someone can take a number early, and write the real comment later. They have to pay for it, and it is marked as edited, unless they use a client that hides it, e.g. by uploading the PNR late.
+- Times are claimed by the author, and can't be proven.
+
+## Spam
+
+Anyone can write to the network, so IMIM can't prevent unwanted comments, only refuse to publish them itself and leave them out when showing a thread. Each write has to be paid for, which deters spam. Blocking is in #35.
+
+## Notes
+
+- Comments remain untrusted: keep sanitising them before rendering (#26).
+- Build on #32, which moves API calls to `//v1.rest.api`. Its key/value calls in `src/lib/comments.ts` are replaced by this issue.
+- Existing comments aren't migrated.
+- A write may be held for approval (traktion/AntTP#302, #36).
+- Editing and deleting comments is in #37.
+- Update the unit tests, add the spec file, and bump the patch version.
+
+## Implementation Notes
+
+- A number can be lost after AntTP accepted the comment, if someone else's reaches the network first. IMIM follows the `command_ids` of the write, and tries the next number if the pointer of the name is already final. The user's own AntTP keeps serving the lost copy, until it is restarted or drops it from its cache, so IMIM remembers and hides it, and tells that a comment is missing.
+- The end of a thread is three free numbers in a row. A number without a PNR is only free if its name has no pointer either (`GET //v1.rest.api/pointer/{name}` with `x-data-seed: resolver`), so numbers that were taken without uploading a comment don't end the thread. Someone who pays for all 1,000 numbers can still fill it.
+- A new comment goes after the last number that is taken. Gaps are left alone, as a comment there would come before older ones.
+- Nothing is published if the end of the thread can't be checked. If a comment was accepted, but its result isn't known, e.g. `UNRESOLVED`, the user is told so, as sending it again could pay for it twice.
+- AntTP can answer "not found" for about a minute after a comment was stored, so the page keeps showing those that were added on it.
+- The hash is made with @noble/hashes, as browsers only have `crypto.subtle` on secure pages, which `http://` ones aren't.
+- Before the first write, IMIM checks that AntTP can sign PNRs. Versions before 0.27.34 ignore `is_signed`, and would publish a PNR without a signature, which can't be removed.
+- Comments are rendered without links or images, as `[text](javascript:...)` would have run scripts in IMIM's origin, which can use the API.
+- A comment has at most 5,000 characters.
+- Comments are read with the API, so readers have to allow IMIM's origin in `--cors-allowed-origins` for now.

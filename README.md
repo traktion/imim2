@@ -64,6 +64,16 @@ anttp --cors-allowed-origins http://localhost:5173,http://<IMIM2_HOST>
 
 Browsing blogs works without this, but writing, publishing and comments don't.
 
+### Comments
+
+Comments are `TXT` records in signed [PNRs](https://github.com/traktion/AntTP/blob/master/docs/data_types/pnr.md#signed-zones). Each comment has a PNR of its own, numbered in the order that they were added. To write them:
+
+- AntTP must be 0.27.34 or later, as earlier versions can't sign PNRs.
+- The app key of AntTP needs an [identity](https://github.com/traktion/AntTP/blob/master/docs/data_types/identity.md#creating-an-identity).
+- The blog must be opened by its name, not by its address.
+
+Every comment is public, linked to your identity, and paid for as any other write to the network.
+
 ## About and documentation
 
 An `About` page is available at `/about` with links to:

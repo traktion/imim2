@@ -1,6 +1,6 @@
 {
 	"name": "imim2",
-	"version": "0.0.25",
+	"version": "0.0.26",
 	"private": true,
 	"scripts": {
 		"dev": "vite dev",
@@ -28,6 +28,7 @@
 	},
 	"type": "module",
 	"dependencies": {
+		"@noble/hashes": "^1.8.2",
 		"marked": "^9.1.6",
 		"turndown": "^7.2.4"
 	}
