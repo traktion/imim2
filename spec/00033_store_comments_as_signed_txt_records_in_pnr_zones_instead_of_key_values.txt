@@ -89,8 +89,11 @@ Anyone can write to the network, so IMIM can't prevent unwanted comments, only r
 
 ## Implementation Notes
 
-- A number can be lost after AntTP accepted the comment, if someone else's reaches the network first. IMIM follows the `command_ids` of the write, and tries the next number if the pointer of the name is already final. The user's own AntTP serves the lost copy for a while, so it is hidden.
-- The end of a thread is three missing zones in a row.
+- A number can be lost after AntTP accepted the comment, if someone else's reaches the network first. IMIM follows the `command_ids` of the write, and tries the next number if the pointer of the name is already final. The user's own AntTP keeps serving the lost copy, until it is restarted or drops it from its cache, so IMIM remembers and hides it, and tells that a comment is missing.
+- The end of a thread is three free numbers in a row. A number without a zone is only free if its name has no pointer either (`GET //v1.rest.api/pointer/{name}` with `x-data-seed: resolver`), so numbers that were taken without uploading a comment don't end the thread. Someone who pays for all 1,000 numbers can still fill it.
+- A new comment goes after the last number that is taken. Gaps are left alone, as a comment there would come before older ones.
+- Nothing is published if the end of the thread can't be checked. If a comment was accepted, but its result isn't known, e.g. `UNRESOLVED`, the user is told so, as sending it again could pay for it twice.
+- AntTP can answer "not found" for about a minute after a comment was stored, so the page keeps showing those that were added on it.
 - The hash is made with @noble/hashes, as browsers only have `crypto.subtle` on secure pages, which `http://` ones aren't.
 - Before the first write, IMIM checks that AntTP can sign zones. Versions before 0.27.34 ignore `is_signed`, and would publish a zone without a signature, which can't be removed.
 - Comments are rendered without links or images, as `[text](javascript:...)` would have run scripts in IMIM's origin, which can use the API.

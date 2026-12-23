@@ -8,7 +8,7 @@ import { isAddress } from './blog';
 export const MAX_COMMENT_LENGTH = 5000;
 /** Zones that are read at the same time. */
 const BATCH_SIZE = 4;
-/** Zones that must be missing in a row to be the end of a thread, so that one failed upload doesn't end it. */
+/** Numbers that must be free in a row to be the end of a thread, so that one failed upload doesn't end it. */
 const END_GAP = 3;
 /** Most zones that are read for an article. */
 const MAX_ZONES = 1000;
@@ -16,9 +16,11 @@ const MAX_ZONES = 1000;
 const MAX_CREATE_ATTEMPTS = 10;
 /** Seconds that AntTP caches a comment's zone. */
 const RECORD_TTL = 60;
-/** How often, and how many times, to check whether a comment has reached the network: 2 minutes in all. */
-const COMMAND_POLL_MS = 500;
-const COMMAND_POLLS = 240;
+/** How often, and for how long, to check whether a comment has reached the network. It is slower after a while. */
+const POLL_MS = 500;
+const SLOW_AFTER_MS = 2 * 60_000;
+const SLOW_POLL_MS = 5000;
+const STOP_AFTER_MS = 30 * 60_000;
 
 export interface Comment {
   /** Name of the PNR zone that holds it, and that it can be opened with. */
@@ -44,22 +46,45 @@ export interface ThreadComment extends Comment {
 
 export interface PublishResult {
   success: boolean;
-  /** It was accepted, but has not reached the network yet. */
+  /** It was accepted, but it isn't known whether it reached the network. AntTP may still finish it. */
   pending?: boolean;
+  /** The comment as it was stored, as AntTP may not find it for a minute. Not set while it is pending. */
+  comment?: Comment;
   error?: string;
 }
 
 /**
- * Records of comments that lost their number to someone else's, by zone. The user's own AntTP serves
- * them for a while, until it looks up the zone again, although they were stored with a later number.
+ * Records of comments that lost their number to someone else's, by zone. The user's own AntTP keeps
+ * serving them, as it caches final pointers without an expiry, although others see the other comment.
  */
-const lostRecords = new Map<string, string>();
+const LOST_KEY = 'imim-lost-comments';
+const MAX_LOST = 100;
+let lostRecords: Record<string, string> = {};
+
+function getLostRecords(): Record<string, string> {
+  try {
+    lostRecords = { ...JSON.parse(localStorage.getItem(LOST_KEY) ?? '{}'), ...lostRecords };
+  } catch {
+    // there is no storage, or it can't be used, so they are only kept until the page is closed
+  }
+  return lostRecords;
+}
+
+function addLostRecord(name: string, text: string) {
+  const { [name]: _, ...others } = getLostRecords();
+  lostRecords = Object.fromEntries([...Object.entries(others), [name, text]].slice(-MAX_LOST));
+  try {
+    localStorage.setItem(LOST_KEY, JSON.stringify(lostRecords));
+  } catch {
+    // as above
+  }
+}
 
 interface PnrZone {
   records: Record<string, { record_type: string; text?: string }>;
   is_signed?: boolean;
   version?: number;
-  signature?: { identity?: string | null; verified?: boolean | 'pending'; invalid_reason?: string };
+  signature?: { identity?: string | null; verified?: boolean | 'pending'; key_status?: string; invalid_reason?: string };
 }
 
 // Simple list of blocked words
@@ -98,7 +123,15 @@ const commentMarked = new Marked({
 });
 
 export function renderComment(text: string): string {
-  return commentMarked.parse(sanitiseComment(text)) as string;
+  const sanitised = sanitiseComment(text);
+  try {
+    return commentMarked.parse(sanitised) as string;
+  } catch (e) {
+    // e.g. thousands of nested lists. One comment must not stop the others from being shown
+    console.error('Error rendering comment:', e);
+    const escapes: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return `<p>${sanitised.replace(/[&<>"']/g, (character) => escapes[character])}</p>`;
+  }
 }
 
 /**
@@ -122,23 +155,78 @@ export async function getComments(
   onComments: (comments: Comment[]) => void,
   fetchFn: typeof fetch = fetch
 ): Promise<{ incomplete: boolean }> {
-  const read = zoneReader(fetchFn);
-  const comments: Comment[] = [];
+  const comments = new Map<string, Comment>();
   let incomplete = false;
-  let missing = 0;
-  for (let first = 1; first <= MAX_ZONES && missing < END_GAP; first += BATCH_SIZE) {
-    const numbers = Array.from({ length: BATCH_SIZE }, (_, i) => first + i);
-    const results = await Promise.all(numbers.map((number) => read(commentZoneName(blog, path, number))));
-    results.forEach(({ status, zone }, i) => {
-      missing = status === 404 ? missing + 1 : 0;
-      // others are skipped, e.g. 403 for a blocked identity, or 400 for a zone that isn't valid
-      if (status >= 500) incomplete = true;
-      const comment = zone && toComment(commentZoneName(blog, path, numbers[i]), numbers[i], zone);
-      if (comment) comments.push(comment);
-    });
-    onComments([...comments]);
+  const { failed } = await scanThread(blog, path, fetchFn, (zones) => {
+    for (const { number, name, zone } of zones) {
+      if (!zone) continue;
+      const text = zone.records?.['']?.text;
+      // the comment that took the number can't be seen
+      const isLost = text !== undefined && text === getLostRecords()[name];
+      // the signer could not be looked up, so the signature may well be valid
+      const isUnknown = zone.signature?.verified === false && zone.signature.key_status === 'unresolved';
+      if (isLost || isUnknown) {
+        incomplete = true;
+        continue;
+      }
+      const comment = toComment(name, number, zone);
+      if (!comment) continue;
+      // one that was sent twice, or that lost its number, is only shown where it was stored last
+      comments.set(comment.author ? `${comment.author} ${text}` : name, comment);
+    }
+    onComments([...comments.values()].sort((a, b) => a.number - b.number));
+  });
+  return { incomplete: incomplete || failed > 0 };
+}
+
+interface ScannedZone {
+  number: number;
+  name: string;
+  zone?: PnrZone;
+}
+
+/**
+ * Reads the zones of a thread, up to where several numbers in a row are free.
+ *
+ * Gives the last number that is taken, and the last one that could not be checked, or 0 if there is none.
+ */
+async function scanThread(
+  blog: string,
+  path: string,
+  fetchFn: typeof fetch,
+  onZones: (zones: ScannedZone[]) => void = () => {}
+): Promise<{ last: number; failed: number }> {
+  const read = zoneReader(fetchFn);
+  let last = 0;
+  let failed = 0;
+  let free = 0;
+  for (let first = 1; first <= MAX_ZONES && free < END_GAP; first += BATCH_SIZE) {
+    const zones = await Promise.all(Array.from({ length: BATCH_SIZE }, async (_, i) => {
+      const number = first + i;
+      const name = commentZoneName(blog, path, number);
+      const { status, zone } = await read(name);
+      return { number, name, zone, status: status === 404 ? await nameStatus(name, fetchFn) : status };
+    }));
+    for (const { number, status } of zones) {
+      free = status === 404 ? free + 1 : 0;
+      if (status >= 500) failed = number;
+      // others can't be shown, e.g. 403 for a blocked identity, or 400 for a zone that isn't valid
+      else if (status !== 404) last = number;
+    }
+    onZones(zones);
+    // AntTP can't reach the network, so the others would fail too
+    if (zones.every(({ status }) => status >= 500)) break;
   }
-  return { incomplete };
+  return { last, failed };
+}
+
+/**
+ * Status of the pointer of a name that has no zone: 404 if the name is free. Otherwise it was taken,
+ * but the zone wasn't uploaded, which must not end the thread.
+ */
+async function nameStatus(name: string, fetchFn: typeof fetch): Promise<number> {
+  const res = await apiFetch(apiUrl('pointer', name), { headers: { 'accept': 'application/json', 'x-data-seed': 'resolver' } }, fetchFn);
+  return res.ok || res.status >= 500 ? res.status : 404;
 }
 
 /**
@@ -167,8 +255,8 @@ function zoneReader(fetchFn: typeof fetch) {
 function toComment(name: string, number: number, zone: PnrZone): Comment | undefined {
   const verified = zone.signature?.verified;
   if (!zone.is_signed || (verified !== true && verified !== 'pending')) return undefined;
-  const record = zone.records[''];
-  if (record?.record_type !== 'TXT' || record.text === lostRecords.get(name)) return undefined;
+  const record = zone.records?.[''];
+  if (record?.record_type !== 'TXT') return undefined;
 
   let content: any;
   try {
@@ -218,13 +306,14 @@ export function toThread(comments: Comment[]): ThreadComment[] {
 
 /**
  * Signs a comment and sends it to the network, in a zone with the next free number. If someone else
- * takes the number first, the one after it is tried.
+ * takes the number first, the one after it is tried. `onSlow` is called if it takes long.
  */
 export async function publishComment(
   blog: string,
   path: string,
   text: string,
   replyTo?: Pick<Comment, 'zone'>,
+  onSlow: () => void = () => {},
   fetchFn: typeof fetch = fetch
 ): Promise<PublishResult> {
   try {
@@ -232,27 +321,38 @@ export async function publishComment(
     if (!text.trim()) throw new Error('The comment is empty');
     if (text.length > MAX_COMMENT_LENGTH) throw new Error(`Comments can have at most ${MAX_COMMENT_LENGTH} characters`);
     // both are checked first, as a zone that was created can't be removed
-    await Promise.all([requireIdentity(fetchFn), requireSigning(fetchFn)]);
+    const [author] = await Promise.all([requireIdentity(fetchFn), requireSigning(fetchFn)]);
 
     const content = { text, time: new Date().toISOString(), ...(replyTo && { reply_to: replyTo.zone }) };
     const records = { '': { record_type: 'TXT', text: JSON.stringify(content), ttl: RECORD_TTL } };
 
-    const first = await firstFreeNumber(blog, path, fetchFn);
-    for (let number = first; number < first + MAX_CREATE_ATTEMPTS; number++) {
+    // gaps are left alone, as a comment there would come before older ones
+    const { last, failed } = await scanThread(blog, path, fetchFn);
+    if (failed > last) throw new Error('The comments of this article could not be checked. Try again later');
+    let unfinished = 0;
+    for (let number = last + 1; number <= last + MAX_CREATE_ATTEMPTS; number++) {
+      if (number > MAX_ZONES) throw new Error('This article has too many comments');
+      // it would be after the end of the thread
+      if (unfinished >= END_GAP) throw new Error('Several of your comments on this article did not finish, so AntTP can\'t add more. Try again after someone else has commented');
       const name = commentZoneName(blog, path, number);
-      const res = await apiFetch(apiUrl('pnr', 'mutable'), {
-        method: 'POST',
-        headers: { 'accept': 'application/json', 'content-type': 'application/json', 'x-store-type': 'network' },
-        body: JSON.stringify({ name, records, is_signed: true })
-      }, fetchFn);
-      if (res.ok) {
-        const outcome = await followCommands((await res.json()).command_ids ?? [], fetchFn);
-        if (outcome !== 'taken') return { success: true, pending: outcome === 'pending' };
-        lostRecords.set(name, records[''].text);
-        continue;
+      const { status, body } = await createZone({ name, records, is_signed: true }, fetchFn);
+      if (status < 400) {
+        const outcome = await followCommands(JSON.parse(body).command_ids ?? [], onSlow, fetchFn);
+        if (outcome === 'unknown') return { success: true, pending: true };
+        if (outcome === 'stored') {
+          const comment = { zone: name, number, text, time: Date.parse(content.time), edited: false, replyTo: replyTo?.zone, author, verified: true as const };
+          return { success: true, pending: false, comment };
+        }
+        addLostRecord(name, records[''].text);
+        unfinished = 0;
+      } else if (body.includes('already used by your personal pointer')) {
+        // an earlier comment of the user didn't finish, and others don't see that its number is used
+        unfinished++;
+      } else if (body.includes('already registered')) {
+        unfinished = 0;
+      } else {
+        throw new Error(`Failed to add the comment: ${status} ${body}`);
       }
-      const reason = await res.text();
-      if (!reason.includes('already registered')) throw new Error(`Failed to add the comment: ${res.status} ${reason}`);
     }
     throw new Error('Others are commenting at the same time. Try again');
   } catch (e) {
@@ -261,47 +361,72 @@ export async function publishComment(
   }
 }
 
-/** The first number without a zone, as far as AntTP knows. It can remember that there was none for a while. */
-async function firstFreeNumber(blog: string, path: string, fetchFn: typeof fetch): Promise<number> {
-  for (let first = 1; first <= MAX_ZONES; first += BATCH_SIZE) {
-    const numbers = Array.from({ length: BATCH_SIZE }, (_, i) => first + i);
-    const responses = await Promise.all(numbers.map((number) =>
-      apiFetch(apiUrl('pnr', commentZoneName(blog, path, number)), { headers: { 'accept': 'application/json' } }, fetchFn)));
-    const free = responses.findIndex((res) => res.status === 404);
-    if (free !== -1) return numbers[free];
+async function createZone(zone: object, fetchFn: typeof fetch): Promise<{ status: number; body: string }> {
+  try {
+    const res = await apiFetch(apiUrl('pnr', 'mutable'), {
+      method: 'POST',
+      headers: { 'accept': 'application/json', 'content-type': 'application/json', 'x-store-type': 'network' },
+      body: JSON.stringify(zone)
+    }, fetchFn);
+    return { status: res.status, body: await res.text() };
+  } catch {
+    // AntTP could be used just before, so it may have accepted it
+    throw new Error('The connection to AntTP was lost, so your comment may have been sent. Reload the page to check before you try again');
   }
-  throw new Error('This article has too many comments');
 }
 
 /**
  * Waits for the writes of a comment to reach the network. They can still be refused there, if someone
  * else took the number at the same time.
  */
-async function followCommands(ids: string[], fetchFn: typeof fetch): Promise<'stored' | 'taken' | 'pending'> {
+async function followCommands(ids: string[], onSlow: () => void, fetchFn: typeof fetch): Promise<'stored' | 'taken' | 'unknown'> {
   let waiting = ids;
-  for (let poll = 0; waiting.length > 0; poll++) {
-    if (poll === COMMAND_POLLS) return 'pending';
-    if (poll > 0) await new Promise((resolve) => setTimeout(resolve, COMMAND_POLL_MS));
+  let isUnknown = false;
+  let isSlow = false;
+  for (let waited = 0; waiting.length > 0;) {
     const unfinished: string[] = [];
     for (const id of waiting) {
-      const res = await apiFetch(apiUrl('command', id), { headers: { 'accept': 'application/json' } }, fetchFn);
-      // it is no longer listed, or can't be checked for now, so its result isn't known
-      if (!res.ok) return 'pending';
-      const { state, error } = await res.json();
-      if (state === 'FAILED' || state === 'ABORTED') {
-        const reason = error?.message ?? state;
+      const command = await getCommand(id, fetchFn);
+      if (command === 'unlisted') {
+        // e.g. AntTP was restarted
+        isUnknown = true;
+      } else if (command?.state === 'FAILED' || command?.state === 'ABORTED') {
+        const reason = command.error?.message ?? command.state;
         if (/\bfinal\b|\bfork/i.test(reason)) return 'taken';
-        throw new Error(`The comment did not reach the network: ${reason}`);
+        // paid for, or maybe, and kept by AntTP to be finished later
+        if (command.error?.kind !== 'UNRESOLVED') throw new Error(`The comment did not reach the network: ${reason}`);
+        isUnknown = true;
+      } else if (command?.state !== 'COMPLETED') {
+        unfinished.push(id);
       }
-      if (state !== 'COMPLETED') unfinished.push(id);
     }
     waiting = unfinished;
+    if (waiting.length === 0) break;
+    if (waited >= STOP_AFTER_MS) return 'unknown';
+    if (waited >= SLOW_AFTER_MS && !isSlow) {
+      isSlow = true;
+      onSlow();
+    }
+    const delay = isSlow ? SLOW_POLL_MS : POLL_MS;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    waited += delay;
   }
-  return 'stored';
+  return isUnknown ? 'unknown' : 'stored';
+}
+
+/** A command, unless it is no longer listed. Undefined if it could not be checked for now. */
+async function getCommand(id: string, fetchFn: typeof fetch): Promise<{ state: string; error?: { kind?: string; message?: string } } | 'unlisted' | undefined> {
+  try {
+    const res = await apiFetch(apiUrl('command', id), { headers: { 'accept': 'application/json' } }, fetchFn);
+    if (res.status === 404) return 'unlisted';
+    return res.ok ? await res.json() : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Comments are signed with the identity of AntTP's app key. */
-async function requireIdentity(fetchFn: typeof fetch) {
+async function requireIdentity(fetchFn: typeof fetch): Promise<string | undefined> {
   const res = await apiFetch(apiUrl('identity'), { headers: { 'accept': 'application/json' } }, fetchFn);
   const identity = res.ok ? await res.json() : undefined;
   if (res.status >= 500 || identity?.key_status === 'unresolved') {
@@ -314,6 +439,7 @@ async function requireIdentity(fetchFn: typeof fetch) {
   if (!identity?.valid || identity.key_status !== 'current') {
     throw new Error('Comments are signed with your identity, and the one of AntTP\'s app key can\'t be used. Check it in AntTP');
   }
+  return identity.identity;
 }
 
 /** Older versions of AntTP ignore that a zone is to be signed, and would publish it without a signature. */

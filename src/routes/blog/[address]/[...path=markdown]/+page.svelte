@@ -11,10 +11,12 @@
   $: html = isMarkdown ? rewriteUrls(marked.parse(data.markdown ?? ''), data.address, data.path) : '';
 
   let comments: Comment[] = [];
+  /** Comments that were added on this page, which are shown even if AntTP doesn't find them yet. */
+  let added: Comment[] = [];
   let commentsLoading = true;
   let commentsError = '';
   let commentsIncomplete = false;
-  $: thread = toThread(comments);
+  $: thread = toThread([...new Map([...added, ...comments].map((comment) => [comment.zone, comment])).values()]);
   // comments belong to the name of a blog, as its address changes with every article
   $: hasComments = !isAddress(data.address);
 
@@ -24,22 +26,54 @@
   let publishError = '';
   let publishNote = '';
   let replyTo: Comment | undefined;
+  let isSlow = false;
+  /** A comment that may not have reached the network, to be able to send it again. */
+  let unconfirmed: { text: string; replyTo?: Comment } | undefined;
 
-  onMount(() => {
-    if (hasComments) loadComments();
-  });
+  let isMounted = false;
+  onMount(() => { isMounted = true; });
+  $: article = `${data.address}\n${data.path}`;
+  $: if (isMounted) openThread(article);
+
+  /** The page is reused when another article is opened, so nothing of the last one may be left. */
+  function openThread(_article: string) {
+    comments = [];
+    added = [];
+    commentsLoading = true;
+    commentsIncomplete = false;
+    isWritingComment = false;
+    newCommentText = '';
+    isPublishing = false;
+    publishError = '';
+    publishNote = '';
+    replyTo = undefined;
+    unconfirmed = undefined;
+    loads++;
+    if (!isAddress(data.address)) loadComments();
+  }
+
+  let loads = 0;
 
   async function loadComments() {
+    const load = ++loads;
+    const shown = comments;
+    let found: Comment[] = [];
     commentsError = '';
     try {
-      const result = await getComments(data.address, data.path, (found) => (comments = found));
+      const result = await getComments(data.address, data.path, (some) => {
+        found = some;
+        // those that are shown already are kept until all are loaded
+        if (load === loads && shown.length === 0) comments = found;
+      });
+      if (load !== loads) return;
+      comments = result.incomplete ? [...new Map([...shown, ...found].map((comment) => [comment.zone, comment])).values()] : found;
       commentsIncomplete = result.incomplete;
     } catch (e) {
+      if (load !== loads) return;
       console.error('Failed to load comments', e);
       commentsError = (e as Error).message;
-    } finally {
-      commentsLoading = false;
     }
+    commentsLoading = false;
   }
 
   async function handlePublish() {
@@ -48,13 +82,22 @@
     isPublishing = true;
     publishError = '';
     publishNote = '';
+    unconfirmed = undefined;
+    isSlow = false;
     
-    const result = await publishComment(data.address, data.path, newCommentText, replyTo);
+    const publishedOn = article;
+    const result = await publishComment(data.address, data.path, newCommentText, replyTo, () => (isSlow = true));
+    // another article was opened
+    if (article !== publishedOn) return;
     
     if (result.success) {
       // Clear state and hide editor
+      if (result.comment) added = [...added, result.comment];
+      if (result.pending) {
+        unconfirmed = { text: newCommentText, replyTo };
+        publishNote = 'Your comment was accepted, but it isn\'t known whether it reached the network. AntTP may still finish it, so check for it later before you send it again.';
+      }
       replyTo = undefined;
-      publishNote = result.pending ? 'Your comment is still being sent to the network.' : '';
       newCommentText = '';
       isWritingComment = false;
       isPublishing = false;
@@ -71,6 +114,11 @@
     replyTo = comment;
     publishError = '';
     isWritingComment = true;
+  }
+
+  function writeAgain() {
+    newCommentText = unconfirmed?.text ?? '';
+    write(unconfirmed?.replyTo);
   }
 
   function startCase(str: string) {
@@ -114,7 +162,9 @@
               <div class="prose prose-sm text-sky-800 max-w-none italic">
                 {@html renderComment(comment.text)}
               </div>
-              <div class="text-xs text-sky-600 flex gap-3">
+              <div class="text-xs text-sky-600 flex flex-wrap gap-3">
+                <span class="font-mono" title="Signed by the identity {comment.author ?? 'unknown'}">{comment.author ? `${comment.author.slice(0, 12)}…` : 'Unknown author'}</span>
+                {#if comment.verified === 'pending'}<span title="It isn't known whether the author's key is still valid">signature not confirmed</span>{/if}
                 <time datetime={new Date(comment.time).toISOString()} title="Time given by the author">{new Date(comment.time).toLocaleString()}</time>
                 {#if comment.edited}<span title="Changed after it was added">edited</span>{/if}
                 <button class="hover:underline" on:click={() => write(comment)} disabled={isPublishing}>Reply</button>
@@ -129,7 +179,10 @@
         
         <div class="mt-8 pt-4">
           {#if publishNote}
-            <p class="text-sky-600 text-sm mb-2">{publishNote}</p>
+            <p class="text-sky-600 text-sm mb-2">
+              {publishNote}
+              {#if unconfirmed && !isWritingComment}<button class="underline" on:click={writeAgain}>Edit and send again</button>{/if}
+            </p>
           {/if}
           {#if !isWritingComment}
             <a href="#" class="text-sky-600 hover:underline text-sm font-medium" on:click|preventDefault={() => write()}>Write a comment</a>
@@ -141,6 +194,9 @@
               {/if}
               {#if publishError}
                 <p class="text-red-600 text-sm">{publishError}</p>
+              {/if}
+              {#if isPublishing && isSlow}
+                <p class="text-sky-600 text-sm">This is taking longer than usual. Keep this page open, so that your comment can be sent again if someone else takes its place.</p>
               {/if}
               <textarea
                 class="w-full h-32 p-3 border border-sky-200 rounded-md focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sky-900 bg-white/50 disabled:bg-gray-100 disabled:text-gray-400"
