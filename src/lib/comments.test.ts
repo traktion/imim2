@@ -1,24 +1,24 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { Lexer } from 'marked';
 import {
-  commentZoneName, getComments, MAX_COMMENT_LENGTH, publishComment, renderComment, sanitiseComment, toThread, type Comment
+  commentPnrName, getComments, MAX_COMMENT_LENGTH, publishComment, renderComment, sanitiseComment, toThread, type Comment
 } from './comments';
 
 const ME = 'aa'.repeat(32);
 const BOB = 'bb'.repeat(32);
 const API = '//v1.rest.api';
-const name = (number: number) => commentZoneName('blog', 'article.md', number);
+const name = (number: number) => commentPnrName('blog', 'article.md', number);
 
 const respond = (status: number, body: unknown = {}) => ({
   ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body)
 });
 const txt = (text: string, time = '2026-12-01T00:00:00.000Z', more = {}) =>
   ({ record_type: 'TXT', ttl: 60, text: JSON.stringify({ text, time, ...more }) });
-const zone = (record: object, signature = {}, more = {}) =>
+const pnr = (record: object, signature = {}, more = {}) =>
   ({ records: { '': record }, is_signed: true, version: 0, signature: { identity: BOB, verified: true, ...signature }, ...more });
 
-/** AntTP with these zones, by number. A number stands for an error with that status. */
-function anttp(zones: Record<number, object | number>, options: { claimed?: number[]; identity?: any; canSign?: boolean; onWrite?: (body: any) => any; commands?: Record<string, any> } = {}) {
+/** AntTP with these PNRs, by number. A number stands for an error with that status. */
+function anttp(pnrs: Record<number, object | number>, options: { claimed?: number[]; identity?: any; canSign?: boolean; onWrite?: (body: any) => any; commands?: Record<string, any> } = {}) {
   return vi.fn(async (url: string, init: any = {}) => {
     if (url === `${API}/identity`) return options.identity ?? respond(200, { identity: ME, valid: true, key_status: 'current' });
     if (url === `${API}/api-docs/openapi.json`) {
@@ -27,7 +27,7 @@ function anttp(zones: Record<number, object | number>, options: { claimed?: numb
     if (url.startsWith(`${API}/command/`)) return options.commands?.[url.split('/').pop()!] ?? respond(200, { state: 'COMPLETED' });
     if (init.method) return options.onWrite?.(JSON.parse(init.body)) ?? respond(201, { command_ids: ['1', '2'] });
     if (url.startsWith(`${API}/pointer/`)) return respond(options.claimed?.some((number) => url.endsWith(`/${name(number)}`)) ? 200 : 404);
-    const found = Object.entries(zones).find(([number]) => url === `${API}/pnr/${name(Number(number))}`)?.[1];
+    const found = Object.entries(pnrs).find(([number]) => url === `${API}/pnr/${name(Number(number))}`)?.[1];
     if (found === undefined) return respond(404);
     return typeof found === 'number' ? respond(found) : respond(200, found);
   });
@@ -44,26 +44,26 @@ describe('comments utility', () => {
   beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}); });
   afterEach(() => { vi.restoreAllMocks(); });
 
-  describe('commentZoneName', () => {
+  describe('commentPnrName', () => {
     it('is the SHA-256 of the name and path, and a valid PNR name', () => {
       // printf 'blog\narticle.md' | sha256sum
-      expect(commentZoneName('blog', 'article.md', 1)).toBe('imim-5c274d8fb7d8b7c3ace19c166e54fd50-1');
-      expect(commentZoneName('Blog', 'article.md', 1)).toBe(name(1));
+      expect(commentPnrName('blog', 'article.md', 1)).toBe('imim-5c274d8fb7d8b7c3ace19c166e54fd50-1');
+      expect(commentPnrName('Blog', 'article.md', 1)).toBe(name(1));
     });
 
     it('differs for each path', () => {
-      expect(commentZoneName('blog', 'a/intro.md', 1)).not.toBe(commentZoneName('blog', 'b/intro.md', 1));
+      expect(commentPnrName('blog', 'a/intro.md', 1)).not.toBe(commentPnrName('blog', 'b/intro.md', 1));
     });
   });
 
   describe('getComments', () => {
-    it('reads every zone, in order of their numbers', async () => {
-      const mock = anttp(Object.fromEntries([1, 2, 3, 4, 5].map((n) => [n, zone(txt(`Comment ${n}`))])));
+    it('reads every PNR, in order of their numbers', async () => {
+      const mock = anttp(Object.fromEntries([1, 2, 3, 4, 5].map((n) => [n, pnr(txt(`Comment ${n}`))])));
       const { comments, texts, incomplete } = await load(mock);
       expect(texts).toEqual([1, 2, 3, 4, 5].map((n) => `Comment ${n}`));
-      expect(comments[0]).toMatchObject({ zone: name(1), number: 1, author: BOB, verified: true, edited: false });
+      expect(comments[0]).toMatchObject({ pnr: name(1), number: 1, author: BOB, verified: true, edited: false });
       expect(incomplete).toBe(false);
-      // eight zones, and whether the names of the last three are free
+      // eight PNRs, and whether the names of the last three are free
       expect(mock).toHaveBeenCalledTimes(11);
     });
 
@@ -71,27 +71,27 @@ describe('comments utility', () => {
       expect(await load(anttp({}))).toEqual({ comments: [], texts: [], incomplete: false });
     });
 
-    it('reads past a zone that is missing, but not past several', async () => {
-      const { texts } = await load(anttp({ 1: zone(txt('One')), 4: zone(txt('Four')), 5: zone(txt('Five')), 9: zone(txt('Nine')) }));
+    it('reads past a PNR that is missing, but not past several', async () => {
+      const { texts } = await load(anttp({ 1: pnr(txt('One')), 4: pnr(txt('Four')), 5: pnr(txt('Five')), 9: pnr(txt('Nine')) }));
       expect(texts).toEqual(['One', 'Four', 'Five']);
     });
 
-    it('skips zones that are not signed, not valid or refused, and reads those after them', async () => {
+    it('skips PNRs that are not signed, not valid or refused, and reads those after them', async () => {
       const { texts, incomplete } = await load(anttp({
-        1: zone(txt('Not signed'), {}, { is_signed: false }),
+        1: pnr(txt('Not signed'), {}, { is_signed: false }),
         2: { records: { '': txt('From an old AntTP') } },
-        3: zone(txt('Not valid'), { verified: false }),
+        3: pnr(txt('Not valid'), { verified: false }),
         4: 403,
         5: 400,
-        6: zone(txt('Not verified'), { verified: undefined }),
-        7: zone(txt('Pending'), { verified: 'pending' })
+        6: pnr(txt('Not verified'), { verified: undefined }),
+        7: pnr(txt('Pending'), { verified: 'pending' })
       }));
       expect(texts).toEqual(['Pending']);
       expect(incomplete).toBe(false);
     });
 
-    it('tells when a zone could not be read', async () => {
-      const { texts, incomplete } = await load(anttp({ 1: 502, 2: zone(txt('Read')) }));
+    it('tells when a PNR could not be read', async () => {
+      const { texts, incomplete } = await load(anttp({ 1: 502, 2: pnr(txt('Read')) }));
       expect(texts).toEqual(['Read']);
       expect(incomplete).toBe(true);
     });
@@ -101,25 +101,25 @@ describe('comments utility', () => {
       ['a number', { record_type: 'TXT', text: JSON.stringify({ text: 1, time: '2026-12-01' }) }], ['empty', txt(' ')],
       ['too long', txt('a'.repeat(MAX_COMMENT_LENGTH + 1))], ['without a time', txt('No time', 'yesterday')]
     ])('skips a record that is %s', async (_, record) => {
-      expect((await load(anttp({ 1: zone(record), 2: zone(txt('Good')) }))).texts).toEqual(['Good']);
+      expect((await load(anttp({ 1: pnr(record), 2: pnr(txt('Good')) }))).texts).toEqual(['Good']);
     });
 
     it('tells which comments were changed', async () => {
-      const { comments } = await load(anttp({ 1: zone(txt('New')), 2: zone(txt('Changed'), {}, { version: 1 }) }));
+      const { comments } = await load(anttp({ 1: pnr(txt('New')), 2: pnr(txt('Changed'), {}, { version: 1 }) }));
       expect(comments.map((comment) => comment.edited)).toEqual([false, true]);
     });
 
     it('asks AntTP to verify the declared signer', async () => {
-      const mock = anttp({ 1: zone(txt('One')) });
+      const mock = anttp({ 1: pnr(txt('One')) });
       await load(mock);
       expect(mock.mock.calls.filter(([url]) => url.includes('/pnr/')).every(([, init]) => init.headers['x-signer-public-key'] === 'declared')).toBe(true);
     });
 
     it('asks without it when AntTP takes it for another signer', async () => {
-      const zones = anttp(Object.fromEntries([1, 2, 3, 4, 5].map((n) => [n, zone(txt(`Comment ${n}`))])));
+      const pnrs = anttp(Object.fromEntries([1, 2, 3, 4, 5].map((n) => [n, pnr(txt(`Comment ${n}`))])));
       const mock = vi.fn(async (url: string, init: any) => {
         const isRefused = init.headers['x-signer-public-key'] && [1, 2, 3, 4, 5].some((n) => url.endsWith(name(n)));
-        return isRefused ? respond(200, zone(txt('?'), { verified: false, invalid_reason: 'the zone was not signed by [declared]' })) : zones(url, init);
+        return isRefused ? respond(200, pnr(txt('?'), { verified: false, invalid_reason: 'the zone was not signed by [declared]' })) : pnrs(url, init);
       });
       expect((await load(mock)).texts).toHaveLength(5);
       // the first four twice, then the next four once
@@ -127,7 +127,7 @@ describe('comments utility', () => {
     });
 
     it('reads past numbers that were taken without uploading a comment', async () => {
-      const { texts, incomplete } = await load(anttp({ 1: zone(txt('One')), 6: zone(txt('Six')) }, { claimed: [2, 3, 4, 5] }));
+      const { texts, incomplete } = await load(anttp({ 1: pnr(txt('One')), 6: pnr(txt('Six')) }, { claimed: [2, 3, 4, 5] }));
       expect(texts).toEqual(['One', 'Six']);
       expect(incomplete).toBe(false);
     });
@@ -139,13 +139,13 @@ describe('comments utility', () => {
     });
 
     it('tells when the signer of a comment could not be looked up', async () => {
-      const { texts, incomplete } = await load(anttp({ 1: zone(txt('Unknown'), { verified: false, key_status: 'unresolved' }), 2: zone(txt('Two')) }));
+      const { texts, incomplete } = await load(anttp({ 1: pnr(txt('Unknown'), { verified: false, key_status: 'unresolved' }), 2: pnr(txt('Two')) }));
       expect(texts).toEqual(['Two']);
       expect(incomplete).toBe(true);
     });
 
     it('shows a comment that was stored twice once, but not those of different authors', async () => {
-      const { comments } = await load(anttp({ 1: zone(txt('Same')), 2: zone(txt('Other')), 3: zone(txt('Same')), 4: zone(txt('Same'), { identity: ME }) }));
+      const { comments } = await load(anttp({ 1: pnr(txt('Same')), 2: pnr(txt('Other')), 3: pnr(txt('Same')), 4: pnr(txt('Same'), { identity: ME }) }));
       expect(comments.map((comment) => comment.number)).toEqual([2, 3, 4]);
     });
 
@@ -156,7 +156,7 @@ describe('comments utility', () => {
 
   describe('toThread', () => {
     const comment = (number: number, replyTo?: number, time = 0): Comment =>
-      ({ zone: `z${number}`, number, text: '', time, edited: false, replyTo: replyTo ? `z${replyTo}` : undefined, verified: true });
+      ({ pnr: `z${number}`, number, text: '', time, edited: false, replyTo: replyTo ? `z${replyTo}` : undefined, verified: true });
     const show = (comments: Comment[]) => toThread(comments).map(({ number, depth }) => `${'-'.repeat(depth)}${number}`);
 
     it('is in order of the numbers, whatever the times are', () => {
@@ -178,8 +178,8 @@ describe('comments utility', () => {
     const taken = (number: number) => respond(400, { CreateError: { InvalidData: `PNR name [${name(number)}] is already registered at [x]` } });
     const names = (mock: any) => writes(mock).map((write: any) => write.body.name);
 
-    it('creates a signed zone with the next free number', async () => {
-      const mock = anttp({ 1: zone(txt('Bob')), 2: 403, 3: 502, 4: 400, 5: zone(txt('Mine'), { identity: ME }) });
+    it('creates a signed PNR with the next free number', async () => {
+      const mock = anttp({ 1: pnr(txt('Bob')), 2: 403, 3: 502, 4: 400, 5: pnr(txt('Mine'), { identity: ME }) });
       expect(await publish(mock)).toMatchObject({ success: true, pending: false });
       const [write, ...others] = writes(mock);
       expect(others).toEqual([]);
@@ -190,10 +190,10 @@ describe('comments utility', () => {
     });
 
     it('refers to the comment that it replies to', async () => {
-      const mock = anttp({ 1: zone(txt('Bob')) });
-      const { comment } = await publish(mock, 'Reply', { zone: name(1) });
+      const mock = anttp({ 1: pnr(txt('Bob')) });
+      const { comment } = await publish(mock, 'Reply', { pnr: name(1) });
       expect(JSON.parse(writes(mock)[0].body.records[''].text).reply_to).toBe(name(1));
-      expect(comment).toMatchObject({ zone: name(2), number: 2, text: 'Reply', replyTo: name(1), author: ME, edited: false, verified: true });
+      expect(comment).toMatchObject({ pnr: name(2), number: 2, text: 'Reply', replyTo: name(1), author: ME, edited: false, verified: true });
     });
 
     it('tries the next number when someone else has taken it', async () => {
@@ -214,17 +214,17 @@ describe('comments utility', () => {
     it('hides my copy of a comment that lost its number, also after a reload, and tells that one is missing', async () => {
       const store: Record<string, string> = {};
       vi.stubGlobal('localStorage', { getItem: (key: string) => store[key] ?? null, setItem: (key: string, value: string) => { store[key] = value; } });
-      const zones: Record<number, any> = {};
-      const mock = anttp(zones, {
+      const pnrs: Record<number, any> = {};
+      const mock = anttp(pnrs, {
         onWrite: (body) => {
           const number = Number(body.name.split('-').pop());
-          zones[number] = zone(body.records['']);
+          pnrs[number] = pnr(body.records['']);
           return respond(201, { command_ids: [number === 1 ? 'lost' : 'won'] });
         },
         commands: { lost: respond(200, { state: 'FAILED', error: { message: 'pointer is final: x' } }) }
       });
       await publish(mock, 'Mine');
-      delete zones[2];
+      delete pnrs[2];
 
       vi.resetModules();
       const reloaded = await import('./comments');
@@ -234,14 +234,14 @@ describe('comments utility', () => {
         return { texts, incomplete };
       };
       expect(await show()).toEqual({ texts: [], incomplete: true });
-      zones[1] = zone(txt('Theirs'));
+      pnrs[1] = pnr(txt('Theirs'));
       expect(await show()).toEqual({ texts: ['Theirs'], incomplete: false });
       vi.unstubAllGlobals();
     });
 
     it('leaves gaps alone, so that it is after all older comments', async () => {
-      const mock = anttp({ 1: zone(txt('One')), 3: zone(txt('Three')), 4: zone(txt('Four')) }, { claimed: [5] });
-      expect((await publish(mock, 'Reply', { zone: name(4) })).success).toBe(true);
+      const mock = anttp({ 1: pnr(txt('One')), 3: pnr(txt('Three')), 4: pnr(txt('Four')) }, { claimed: [5] });
+      expect((await publish(mock, 'Reply', { pnr: name(4) })).success).toBe(true);
       expect(names(mock)).toEqual([name(6)]);
     });
 
@@ -257,7 +257,7 @@ describe('comments utility', () => {
     });
 
     it('publishes nothing when the end of the thread is not known', async () => {
-      for (const mock of [anttp({ 1: 502, 2: 502, 3: 502, 4: 502 }), anttp({ 1: zone(txt('One')), 2: 502 })]) {
+      for (const mock of [anttp({ 1: 502, 2: 502, 3: 502, 4: 502 }), anttp({ 1: pnr(txt('One')), 2: 502 })]) {
         expect((await publish(mock)).error).toContain('could not be checked');
         expect(writes(mock)).toEqual([]);
       }
@@ -343,7 +343,7 @@ describe('comments utility', () => {
       ['no app seed', { identity: respond(412) }, 'identity'],
       ['an identity that can not be checked', { identity: respond(200, { identity: ME, valid: true, key_status: 'unresolved' }) }, 'Try again later'],
       ['a rotated key', { identity: respond(200, { identity: ME, valid: true, key_status: 'superseded' }) }, 'identity'],
-      ['an AntTP that can not sign zones', { canSign: false }, 'can\'t sign comments']
+      ['an AntTP that can not sign PNRs', { canSign: false }, 'can\'t sign comments']
     ])('publishes nothing with %s', async (_, options, error) => {
       const mock = anttp({}, options as any);
       const result = await publish(mock);

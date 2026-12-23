@@ -16,7 +16,7 @@
   let commentsLoading = true;
   let commentsError = '';
   let commentsIncomplete = false;
-  $: thread = toThread([...new Map([...added, ...comments].map((comment) => [comment.zone, comment])).values()]);
+  $: thread = toThread([...new Map([...added, ...comments].map((comment) => [comment.pnr, comment])).values()]);
   // comments belong to the name of a blog, as its address changes with every article
   $: hasComments = !isAddress(data.address);
 
@@ -66,7 +66,7 @@
         if (load === loads && shown.length === 0) comments = found;
       });
       if (load !== loads) return;
-      comments = result.incomplete ? [...new Map([...shown, ...found].map((comment) => [comment.zone, comment])).values()] : found;
+      comments = result.incomplete ? [...new Map([...shown, ...found].map((comment) => [comment.pnr, comment])).values()] : found;
       commentsIncomplete = result.incomplete;
     } catch (e) {
       if (load !== loads) return;
@@ -157,7 +157,7 @@
           <p class="text-red-600 text-sm">Some comments could not be loaded. Try again later.</p>
         {/if}
         <div class="space-y-4">
-          {#each thread as comment (comment.zone)}
+          {#each thread as comment (comment.pnr)}
             <div class="border-l-4 border-sky-200 pl-4 py-1 text-sky-800" style="margin-left: {Math.min(comment.depth, 5) * 1.5}rem">
               <div class="prose prose-sm text-sky-800 max-w-none italic">
                 {@html renderComment(comment.text)}

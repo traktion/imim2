@@ -6,15 +6,15 @@ import { isAddress } from './blog';
 
 /** Longest text of a comment, in characters. Longer ones are not shown. */
 export const MAX_COMMENT_LENGTH = 5000;
-/** Zones that are read at the same time. */
+/** PNRs that are read at the same time. */
 const BATCH_SIZE = 4;
 /** Numbers that must be free in a row to be the end of a thread, so that one failed upload doesn't end it. */
 const END_GAP = 3;
-/** Most zones that are read for an article. */
-const MAX_ZONES = 1000;
+/** Most PNRs that are read for an article. */
+const MAX_PNRS = 1000;
 /** How many numbers to try for a new comment, when others take them first. */
 const MAX_CREATE_ATTEMPTS = 10;
-/** Seconds that AntTP caches a comment's zone. */
+/** Seconds that AntTP caches a comment's PNR. */
 const RECORD_TTL = 60;
 /** How often, and for how long, to check whether a comment has reached the network. It is slower after a while. */
 const POLL_MS = 500;
@@ -23,16 +23,16 @@ const SLOW_POLL_MS = 5000;
 const STOP_AFTER_MS = 30 * 60_000;
 
 export interface Comment {
-  /** Name of the PNR zone that holds it, and that it can be opened with. */
-  zone: string;
+  /** Name of the PNR that holds it, and that it can be opened with. */
+  pnr: string;
   /** Its place in the thread. Numbers are first come, first served, so a later comment can't take an earlier one. */
   number: number;
   text: string;
   /** When it was written, in milliseconds. It is claimed by its author, so it is only shown, not used for the order. */
   time: number;
-  /** Whether its zone was changed after it was created. */
+  /** Whether its PNR was changed after it was created. */
   edited: boolean;
-  /** Zone of the comment that it replies to. */
+  /** PNR of the comment that it replies to. */
   replyTo?: string;
   /** Address of the identity that signed it. */
   author?: string;
@@ -54,7 +54,7 @@ export interface PublishResult {
 }
 
 /**
- * Records of comments that lost their number to someone else's, by zone. The user's own AntTP keeps
+ * Records of comments that lost their number to someone else's, by PNR. The user's own AntTP keeps
  * serving them, as it caches final pointers without an expiry, although others see the other comment.
  */
 const LOST_KEY = 'imim-lost-comments';
@@ -80,7 +80,7 @@ function addLostRecord(name: string, text: string) {
   }
 }
 
-interface PnrZone {
+interface Pnr {
   records: Record<string, { record_type: string; text?: string }>;
   is_signed?: boolean;
   version?: number;
@@ -135,11 +135,11 @@ export function renderComment(text: string): string {
 }
 
 /**
- * Name of the zone of a comment on an article. Comments are numbered from 1.
+ * Name of the PNR of a comment on an article. Comments are numbered from 1.
  *
  * The browser's own SHA-256 isn't used, as it is missing on `http://` pages.
  */
-export function commentZoneName(blog: string, path: string, number: number): string {
+export function commentPnrName(blog: string, path: string, number: number): string {
   // neither a name nor a path can contain a line break
   const hash = bytesToHex(sha256(`${blog.toLowerCase()}\n${path}`)).slice(0, 32);
   return `imim-${hash}-${number}`;
@@ -157,19 +157,19 @@ export async function getComments(
 ): Promise<{ incomplete: boolean }> {
   const comments = new Map<string, Comment>();
   let incomplete = false;
-  const { failed } = await scanThread(blog, path, fetchFn, (zones) => {
-    for (const { number, name, zone } of zones) {
-      if (!zone) continue;
-      const text = zone.records?.['']?.text;
+  const { failed } = await scanThread(blog, path, fetchFn, (pnrs) => {
+    for (const { number, name, pnr } of pnrs) {
+      if (!pnr) continue;
+      const text = pnr.records?.['']?.text;
       // the comment that took the number can't be seen
       const isLost = text !== undefined && text === getLostRecords()[name];
       // the signer could not be looked up, so the signature may well be valid
-      const isUnknown = zone.signature?.verified === false && zone.signature.key_status === 'unresolved';
+      const isUnknown = pnr.signature?.verified === false && pnr.signature.key_status === 'unresolved';
       if (isLost || isUnknown) {
         incomplete = true;
         continue;
       }
-      const comment = toComment(name, number, zone);
+      const comment = toComment(name, number, pnr);
       if (!comment) continue;
       // one that was sent twice, or that lost its number, is only shown where it was stored last
       comments.set(comment.author ? `${comment.author} ${text}` : name, comment);
@@ -179,14 +179,14 @@ export async function getComments(
   return { incomplete: incomplete || failed > 0 };
 }
 
-interface ScannedZone {
+interface ScannedPnr {
   number: number;
   name: string;
-  zone?: PnrZone;
+  pnr?: Pnr;
 }
 
 /**
- * Reads the zones of a thread, up to where several numbers in a row are free.
+ * Reads the PNRs of a thread, up to where several numbers in a row are free.
  *
  * Gives the last number that is taken, and the last one that could not be checked, or 0 if there is none.
  */
@@ -194,35 +194,35 @@ async function scanThread(
   blog: string,
   path: string,
   fetchFn: typeof fetch,
-  onZones: (zones: ScannedZone[]) => void = () => {}
+  onPnrs: (pnrs: ScannedPnr[]) => void = () => {}
 ): Promise<{ last: number; failed: number }> {
-  const read = zoneReader(fetchFn);
+  const read = pnrReader(fetchFn);
   let last = 0;
   let failed = 0;
   let free = 0;
-  for (let first = 1; first <= MAX_ZONES && free < END_GAP; first += BATCH_SIZE) {
-    const zones = await Promise.all(Array.from({ length: BATCH_SIZE }, async (_, i) => {
+  for (let first = 1; first <= MAX_PNRS && free < END_GAP; first += BATCH_SIZE) {
+    const pnrs = await Promise.all(Array.from({ length: BATCH_SIZE }, async (_, i) => {
       const number = first + i;
-      const name = commentZoneName(blog, path, number);
-      const { status, zone } = await read(name);
-      return { number, name, zone, status: status === 404 ? await nameStatus(name, fetchFn) : status };
+      const name = commentPnrName(blog, path, number);
+      const { status, pnr } = await read(name);
+      return { number, name, pnr, status: status === 404 ? await nameStatus(name, fetchFn) : status };
     }));
-    for (const { number, status } of zones) {
+    for (const { number, status } of pnrs) {
       free = status === 404 ? free + 1 : 0;
       if (status >= 500) failed = number;
-      // others can't be shown, e.g. 403 for a blocked identity, or 400 for a zone that isn't valid
+      // others can't be shown, e.g. 403 for a blocked identity, or 400 for a PNR that isn't valid
       else if (status !== 404) last = number;
     }
-    onZones(zones);
+    onPnrs(pnrs);
     // AntTP can't reach the network, so the others would fail too
-    if (zones.every(({ status }) => status >= 500)) break;
+    if (pnrs.every(({ status }) => status >= 500)) break;
   }
   return { last, failed };
 }
 
 /**
- * Status of the pointer of a name that has no zone: 404 if the name is free. Otherwise it was taken,
- * but the zone wasn't uploaded, which must not end the thread.
+ * Status of the pointer of a name that has no PNR: 404 if the name is free. Otherwise it was taken,
+ * but the PNR wasn't uploaded, which must not end the thread.
  */
 async function nameStatus(name: string, fetchFn: typeof fetch): Promise<number> {
   const res = await apiFetch(apiUrl('pointer', name), { headers: { 'accept': 'application/json', 'x-data-seed': 'resolver' } }, fetchFn);
@@ -230,32 +230,32 @@ async function nameStatus(name: string, fetchFn: typeof fetch): Promise<number> 
 }
 
 /**
- * Reads zones with their signatures verified by AntTP.
+ * Reads PNRs with their signatures verified by AntTP.
  *
  * AntTP will only verify them when asked to with `declared` (traktion/AntTP#351). Versions before that
  * always verify them, but take it for a signer that they aren't signed by, so they are asked without it.
  */
-function zoneReader(fetchFn: typeof fetch) {
+function pnrReader(fetchFn: typeof fetch) {
   let knowsDeclared = true;
-  return async function read(name: string): Promise<{ status: number; zone?: PnrZone }> {
+  return async function read(name: string): Promise<{ status: number; pnr?: Pnr }> {
     const isDeclared = knowsDeclared;
     const headers: Record<string, string> = { 'accept': 'application/json', ...(isDeclared && { 'x-signer-public-key': 'declared' }) };
     const res = await apiFetch(apiUrl('pnr', name), { headers }, fetchFn);
     if (!res.ok) return { status: res.status };
-    const zone: PnrZone = await res.json();
-    if (isDeclared && zone.signature?.verified === false && zone.signature.invalid_reason?.includes('not signed by [declared]')) {
+    const pnr: Pnr = await res.json();
+    if (isDeclared && pnr.signature?.verified === false && pnr.signature.invalid_reason?.includes('not signed by [declared]')) {
       knowsDeclared = false;
       return read(name);
     }
-    return { status: res.status, zone };
+    return { status: res.status, pnr };
   };
 }
 
-/** The comment in a zone, unless it isn't signed, its signature isn't valid, or it isn't a valid comment. */
-function toComment(name: string, number: number, zone: PnrZone): Comment | undefined {
-  const verified = zone.signature?.verified;
-  if (!zone.is_signed || (verified !== true && verified !== 'pending')) return undefined;
-  const record = zone.records?.[''];
+/** The comment in a PNR, unless it isn't signed, its signature isn't valid, or it isn't a valid comment. */
+function toComment(name: string, number: number, pnr: Pnr): Comment | undefined {
+  const verified = pnr.signature?.verified;
+  if (!pnr.is_signed || (verified !== true && verified !== 'pending')) return undefined;
+  const record = pnr.records?.[''];
   if (record?.record_type !== 'TXT') return undefined;
 
   let content: any;
@@ -269,13 +269,13 @@ function toComment(name: string, number: number, zone: PnrZone): Comment | undef
   const time = typeof content.time === 'string' ? Date.parse(content.time) : NaN;
   if (Number.isNaN(time)) return undefined;
   return {
-    zone: name,
+    pnr: name,
     number,
     text,
     time,
-    edited: (zone.version ?? 0) > 0,
+    edited: (pnr.version ?? 0) > 0,
     replyTo: typeof content.reply_to === 'string' ? content.reply_to : undefined,
-    author: zone.signature?.identity ?? undefined,
+    author: pnr.signature?.identity ?? undefined,
     verified
   };
 }
@@ -286,7 +286,7 @@ function toComment(name: string, number: number, zone: PnrZone): Comment | undef
  */
 export function toThread(comments: Comment[]): ThreadComment[] {
   const sorted = [...comments].sort((a, b) => a.number - b.number);
-  const numbers = new Map(sorted.map((comment) => [comment.zone, comment.number]));
+  const numbers = new Map(sorted.map((comment) => [comment.pnr, comment.number]));
   const replies = new Map<string | undefined, Comment[]>();
   for (const comment of sorted) {
     const isReply = (numbers.get(comment.replyTo ?? '') ?? Infinity) < comment.number;
@@ -299,20 +299,20 @@ export function toThread(comments: Comment[]): ThreadComment[] {
   while (waiting.length > 0) {
     const comment = waiting.pop()!;
     thread.push(comment);
-    waiting.push(...(replies.get(comment.zone) ?? []).map((reply) => ({ ...reply, depth: comment.depth + 1 })).reverse());
+    waiting.push(...(replies.get(comment.pnr) ?? []).map((reply) => ({ ...reply, depth: comment.depth + 1 })).reverse());
   }
   return thread;
 }
 
 /**
- * Signs a comment and sends it to the network, in a zone with the next free number. If someone else
+ * Signs a comment and sends it to the network, in a PNR with the next free number. If someone else
  * takes the number first, the one after it is tried. `onSlow` is called if it takes long.
  */
 export async function publishComment(
   blog: string,
   path: string,
   text: string,
-  replyTo?: Pick<Comment, 'zone'>,
+  replyTo?: Pick<Comment, 'pnr'>,
   onSlow: () => void = () => {},
   fetchFn: typeof fetch = fetch
 ): Promise<PublishResult> {
@@ -320,10 +320,10 @@ export async function publishComment(
     if (isAddress(blog)) throw new Error('Open the blog by its name to comment on it');
     if (!text.trim()) throw new Error('The comment is empty');
     if (text.length > MAX_COMMENT_LENGTH) throw new Error(`Comments can have at most ${MAX_COMMENT_LENGTH} characters`);
-    // both are checked first, as a zone that was created can't be removed
+    // both are checked first, as a PNR that was created can't be removed
     const [author] = await Promise.all([requireIdentity(fetchFn), requireSigning(fetchFn)]);
 
-    const content = { text, time: new Date().toISOString(), ...(replyTo && { reply_to: replyTo.zone }) };
+    const content = { text, time: new Date().toISOString(), ...(replyTo && { reply_to: replyTo.pnr }) };
     const records = { '': { record_type: 'TXT', text: JSON.stringify(content), ttl: RECORD_TTL } };
 
     // gaps are left alone, as a comment there would come before older ones
@@ -331,16 +331,16 @@ export async function publishComment(
     if (failed > last) throw new Error('The comments of this article could not be checked. Try again later');
     let unfinished = 0;
     for (let number = last + 1; number <= last + MAX_CREATE_ATTEMPTS; number++) {
-      if (number > MAX_ZONES) throw new Error('This article has too many comments');
+      if (number > MAX_PNRS) throw new Error('This article has too many comments');
       // it would be after the end of the thread
       if (unfinished >= END_GAP) throw new Error('Several of your comments on this article did not finish, so AntTP can\'t add more. Try again after someone else has commented');
-      const name = commentZoneName(blog, path, number);
-      const { status, body } = await createZone({ name, records, is_signed: true }, fetchFn);
+      const name = commentPnrName(blog, path, number);
+      const { status, body } = await createPnr({ name, records, is_signed: true }, fetchFn);
       if (status < 400) {
         const outcome = await followCommands(JSON.parse(body).command_ids ?? [], onSlow, fetchFn);
         if (outcome === 'unknown') return { success: true, pending: true };
         if (outcome === 'stored') {
-          const comment = { zone: name, number, text, time: Date.parse(content.time), edited: false, replyTo: replyTo?.zone, author, verified: true as const };
+          const comment = { pnr: name, number, text, time: Date.parse(content.time), edited: false, replyTo: replyTo?.pnr, author, verified: true as const };
           return { success: true, pending: false, comment };
         }
         addLostRecord(name, records[''].text);
@@ -361,12 +361,12 @@ export async function publishComment(
   }
 }
 
-async function createZone(zone: object, fetchFn: typeof fetch): Promise<{ status: number; body: string }> {
+async function createPnr(pnr: object, fetchFn: typeof fetch): Promise<{ status: number; body: string }> {
   try {
     const res = await apiFetch(apiUrl('pnr', 'mutable'), {
       method: 'POST',
       headers: { 'accept': 'application/json', 'content-type': 'application/json', 'x-store-type': 'network' },
-      body: JSON.stringify(zone)
+      body: JSON.stringify(pnr)
     }, fetchFn);
     return { status: res.status, body: await res.text() };
   } catch {
@@ -442,7 +442,7 @@ async function requireIdentity(fetchFn: typeof fetch): Promise<string | undefine
   return identity.identity;
 }
 
-/** Older versions of AntTP ignore that a zone is to be signed, and would publish it without a signature. */
+/** Older versions of AntTP ignore that a PNR is to be signed, and would publish it without a signature. */
 async function requireSigning(fetchFn: typeof fetch) {
   const res = await apiFetch(apiUrl('api-docs', 'openapi.json'), undefined, fetchFn);
   const api = res.ok ? await res.json() : undefined;
