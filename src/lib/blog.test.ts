@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { isAddress, publishBlog, saveArticle } from './blog';
+import { articleExists, isAddress, publishBlog, saveArticle } from './blog';
 
 const ADDRESS = 'ab'.repeat(32);
 const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
@@ -20,10 +20,27 @@ describe('blog', () => {
     expect(isAddress('ab'.repeat(31))).toBe(false);
   });
 
+  describe('articleExists', () => {
+    const listing = ok({ items: [{ path: 'my-trip.md' }, { path: 'notes/' }] });
+
+    it('finds an article whose name gives the same file', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(listing);
+      expect(await articleExists('traktion', 'My trip!', mockFetch as any)).toBe(true);
+      expect(await articleExists('traktion', 'My trips', mockFetch as any)).toBe(false);
+      expect(mockFetch.mock.calls[0][0]).toBe('//v1.rest.api/archive/traktion');
+    });
+
+    it("fails if it can't tell", async () => {
+      for (const response of [failed(500), ok({})]) {
+        await expect(articleExists('traktion', 'a', vi.fn().mockResolvedValue(response) as any)).rejects.toThrow('Failed to check');
+      }
+    });
+  });
+
   describe('saveArticle', () => {
     it('adds the article by name, then updates the pointer, both locally', async () => {
       const mockFetch = vi.fn().mockResolvedValueOnce(ok({ address: ADDRESS })).mockResolvedValueOnce(ok({}));
-      await saveArticle('traktion', 'hello.md', '# Hello', undefined, mockFetch as any);
+      await saveArticle('traktion', 'Hello', '# Hello', undefined, undefined, mockFetch as any);
 
       expect(mockFetch).toHaveBeenCalledTimes(2);
       const [url, init] = mockFetch.mock.calls[0];
@@ -35,9 +52,22 @@ describe('blog', () => {
       expect(mockFetch.mock.calls[1]).toEqual(pointerUpdate('disk'));
     });
 
+    it('adds the images that the article uses', async () => {
+      const mockFetch = vi.fn().mockResolvedValueOnce(ok({ address: ADDRESS })).mockResolvedValueOnce(ok({}));
+      const images = [new File(['1'], 'used-1.png'), new File(['2'], 'removed-2.png')];
+      await saveArticle('traktion', 'a', '![x](used-1.png)', images, undefined, mockFetch as any);
+      expect(mockFetch.mock.calls[0][1].body.getAll('files').map((file: File) => file.name)).toEqual(['a.md', 'used-1.png']);
+    });
+
+    it('uploads nothing without a usable name', async () => {
+      const mockFetch = vi.fn();
+      await expect(saveArticle('traktion', '!', 'a', undefined, undefined, mockFetch as any)).rejects.toThrow('needs a letter');
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
     it('leaves the pointer alone when the upload fails', async () => {
       const mockFetch = vi.fn().mockResolvedValue(failed(500));
-      await expect(saveArticle('traktion', 'a.md', 'a', undefined, mockFetch as any)).rejects.toThrow('Failed to upload article (500)');
+      await expect(saveArticle('traktion', 'a.md', 'a', undefined, undefined, mockFetch as any)).rejects.toThrow('Failed to upload article (500)');
       expect(mockFetch).toHaveBeenCalledTimes(1);
     });
   });
@@ -71,7 +101,7 @@ describe('blog', () => {
 
   it('changes nothing when the blog is opened by its address', async () => {
     const mockFetch = vi.fn();
-    await expect(saveArticle(ADDRESS, 'a.md', 'a', undefined, mockFetch as any)).rejects.toThrow('opened by its name');
+    await expect(saveArticle(ADDRESS, 'a.md', 'a', undefined, undefined, mockFetch as any)).rejects.toThrow('opened by its name');
     await expect(publishBlog(ADDRESS, undefined, mockFetch as any)).rejects.toThrow('opened by its name');
     expect(mockFetch).not.toHaveBeenCalled();
   });

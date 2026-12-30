@@ -34,6 +34,69 @@
     @apply mb-4 text-sky-900;
   }
 
+  .prose ul,
+  .prose ol {
+    @apply mb-4 pl-6 text-sky-900;
+  }
+
+  .prose ul {
+    @apply list-disc;
+  }
+
+  .prose ol {
+    @apply list-decimal;
+  }
+
+  .prose li > p,
+  .prose li > ul,
+  .prose li > ol {
+    @apply mb-1;
+  }
+
+  .prose blockquote {
+    @apply mb-4 pl-4 border-l-4 border-sky-200;
+  }
+
+  .prose a {
+    @apply text-sky-600 underline;
+  }
+
+  .prose code {
+    @apply px-1 rounded bg-gray-100 text-sm;
+  }
+
+  .prose pre {
+    @apply mb-4 p-3 rounded bg-gray-100 overflow-x-auto;
+  }
+
+  .prose pre code {
+    @apply p-0;
+  }
+
+  .prose th,
+  .prose td {
+    @apply px-3 py-1 border border-sky-200 align-top;
+  }
+
+  .prose th > p,
+  .prose td > p {
+    @apply mb-0;
+  }
+
+  .prose ul[data-type='taskList'] {
+    @apply list-none pl-0;
+  }
+
+  .prose ul[data-type='taskList'] > li {
+    @apply flex gap-2;
+  }
+
+  /* the placeholder of the WYSIWYG editor, while it is empty */
+  .prose p.is-editor-empty:first-child::before {
+    @apply float-left h-0 text-gray-400 pointer-events-none;
+    content: attr(data-placeholder);
+  }
+
   .prose img {
     @apply w-full h-auto rounded-lg shadow-lg mx-auto my-6;
     filter: drop-shadow(0 10px 8px rgb(0 0 0 / 0.1)) drop-shadow(0 4px 3px rgb(0 0 0 / 0.1));
