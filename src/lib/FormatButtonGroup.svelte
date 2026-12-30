@@ -1,16 +1,16 @@
 <script lang="ts">
   import type { Editor } from '@tiptap/core';
-  import { IMAGE_TYPES } from '$lib/files';
+  import { MEDIA_TYPES } from '$lib/files';
 
   export let editor: Editor | undefined;
-  export let onImages: (files: File[]) => void;
+  export let onMedia: (files: File[]) => void;
 
-  let imageInput: HTMLInputElement;
+  let mediaInput: HTMLInputElement;
 
-  function chooseImages() {
-    onImages(Array.from(imageInput.files ?? []));
-    // so that the same image can be chosen again
-    imageInput.value = '';
+  function chooseMedia() {
+    onMedia(Array.from(mediaInput.files ?? []));
+    // so that the same file can be chosen again
+    mediaInput.value = '';
   }
 
   type Button = {
@@ -34,7 +34,7 @@
     { label: 'Code', title: 'Inline Code', class: 'font-mono', run: (e) => e.chain().focus().toggleCode().run(), isActive: (e) => e.isActive('code') },
     { label: 'Code Block', title: 'Code Block', class: 'font-mono', run: (e) => e.chain().focus().toggleCodeBlock().run(), isActive: (e) => e.isActive('codeBlock') },
     { label: 'Link', title: 'Insert, change or remove a link', run: editLink, isActive: (e) => e.isActive('link') },
-    { label: 'Image', title: 'Add images', run: () => imageInput.click() },
+    { label: 'Media', title: 'Add images or videos', run: () => mediaInput.click() },
     { label: 'Undo', title: 'Undo', run: (e) => e.chain().focus().undo().run(), isEnabled: (e) => e.can().undo() },
     { label: 'Redo', title: 'Redo', run: (e) => e.chain().focus().redo().run(), isEnabled: (e) => e.can().redo() }
   ];
@@ -72,5 +72,5 @@
       {btn.label}
     </button>
   {/each}
-  <input type="file" class="hidden" accept={IMAGE_TYPES.join(',')} multiple aria-label="Images" bind:this={imageInput} on:change={chooseImages} />
+  <input type="file" class="hidden" accept={MEDIA_TYPES.join(',')} multiple aria-label="Images or videos" bind:this={mediaInput} on:change={chooseMedia} />
 </div>

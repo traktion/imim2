@@ -4,6 +4,7 @@ import Image from '@tiptap/extension-image';
 import { TableKit } from '@tiptap/extension-table';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Placeholder } from '@tiptap/extensions';
+import { isVideo } from './files';
 
 /** Keeps `<video>` and `<audio>` tags, which Markdown has no syntax for. */
 function mediaNode(tag: 'video' | 'audio') {
@@ -42,11 +43,20 @@ function mediaNode(tag: 'video' | 'audio') {
   });
 }
 
-/** Shows images from where they are now, without changing their `src` in the article. */
+/**
+ * Shows images from where they are now, without changing their `src` in the article. Those of videos
+ * are shown as a player, as they are in the article.
+ */
 function imageNode(resolveSrc: (src: string) => string) {
   return Image.extend({
     addNodeView() {
       return ({ node }) => {
+        if (isVideo(node.attrs.src ?? '')) {
+          const video = document.createElement('video');
+          video.src = resolveSrc(node.attrs.src);
+          video.controls = true;
+          return { dom: video };
+        }
         const dom = document.createElement('img');
         dom.src = resolveSrc(node.attrs.src ?? '');
         dom.alt = node.attrs.alt ?? '';

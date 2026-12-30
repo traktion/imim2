@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { articleFileName, nameImage } from './files';
+import { articleFileName, isVideo, nameMedia } from './files';
 
 describe('articleFileName', () => {
   it.each([
@@ -20,8 +20,8 @@ describe('articleFileName', () => {
   });
 });
 
-describe('nameImage', () => {
-  const image = (content: string, name = 'My photo.PNG', type = 'image/png') => nameImage(new File([content], name, { type }));
+describe('nameMedia', () => {
+  const image = (content: string, name = 'My photo.PNG', type = 'image/png') => nameMedia(new File([content], name, { type }));
 
   it('makes a safe name, which differs with the content', async () => {
     const [a, b, again] = await Promise.all([image('a'), image('b'), image('a')]);
@@ -31,7 +31,22 @@ describe('nameImage', () => {
     expect(await a.text()).toBe('a');
   });
 
+  it('names videos', async () => {
+    expect((await image('v', 'My Clip.mp4', 'video/mp4')).name).toMatch(/^my-clip-[0-9a-f]{12}\.mp4$/);
+    expect((await image('v', '!.webm', 'video/webm')).name).toMatch(/^video-[0-9a-f]{12}\.webm$/);
+  });
+
+  it('refuses videos that browsers may not play', async () => {
+    await expect(image('v', 'old.mpg', 'video/mpeg')).rejects.toThrow("old.mpg can't be added. Use an MP4 or WebM video");
+  });
+
   it('refuses other files', async () => {
     await expect(image('<svg/>', 'a.svg', 'image/svg+xml')).rejects.toThrow("a.svg can't be added");
   });
+});
+
+it('tells videos from images', () => {
+  expect(isVideo('my-clip-1.mp4')).toBe(true);
+  expect(isVideo('http://blog/a.WebM')).toBe(true);
+  expect(isVideo('mp4.png')).toBe(false);
 });

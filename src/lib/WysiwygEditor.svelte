@@ -2,45 +2,48 @@
   import { onDestroy, onMount } from 'svelte';
   import { Editor } from '@tiptap/core';
   import { editorExtensions } from '$lib/editor';
-  import { nameImage } from '$lib/files';
+  import { LARGE_FILE, nameMedia } from '$lib/files';
   import { htmlToMarkdown, markdownToHtml } from '$lib/markdown';
   import FormatButtonGroup from '$lib/FormatButtonGroup.svelte';
 
   /** The article. It is read when the editor is opened, and only changed when the user edits it. */
   export let markdown = '';
   export let placeholder = '';
-  /** Images that were added, but aren't in the blog yet. */
-  export let images: File[] = [];
-  /** Name of the blog, to show the images that it has already. */
+  /** Images and videos that were added, but aren't in the blog yet. */
+  export let media: File[] = [];
+  /** Name of the blog, to show the images and videos that it has already. */
   export let address = '';
-  export let onError: (message: string) => void = () => {};
+  export let onMessage: (message: string) => void = () => {};
 
   let element: HTMLDivElement;
   let editor: Editor | undefined;
   const previews = new Map<string, string>();
 
   function resolveSrc(src: string): string {
-    const image = images.find((image) => image.name === src);
-    if (image) {
-      if (!previews.has(src)) previews.set(src, URL.createObjectURL(image));
+    const file = media.find(({ name }) => name === src);
+    if (file) {
+      if (!previews.has(src)) previews.set(src, URL.createObjectURL(file));
       return previews.get(src)!;
     }
     return /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(src) ? src : `http://${address}/${src.replace(/^\.?\//, '')}`;
   }
 
-  async function addImages(files: File[], position?: number) {
+  async function addMedia(files: File[], position?: number) {
     for (const file of files) {
       try {
-        const image = await nameImage(file);
+        const added = await nameMedia(file);
         if (!editor || editor.isDestroyed) return;
-        if (!images.some(({ name }) => name === image.name)) images = [...images, image];
+        if (!media.some(({ name }) => name === added.name)) media = [...media, added];
         const alt = file.name.replace(/\.[^.]*$/, '');
-        const node = { type: 'image', attrs: { src: image.name, alt } };
+        const node = { type: 'image', attrs: { src: added.name, alt } };
         const at = Math.min(position ?? Infinity, editor.state.doc.content.size);
         if (position === undefined) editor.chain().focus().insertContent(node).run();
         else editor.chain().focus().insertContentAt(at, node).run();
+        if (file.size > LARGE_FILE) {
+          onMessage(`${file.name} is large (${Math.round(file.size / 1024 / 1024)} MB), so it can take long to publish, and cost more`);
+        }
       } catch (e) {
-        onError(e instanceof Error ? e.message : String(e));
+        onMessage(`Error: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
   }
@@ -50,7 +53,7 @@
     const files = Array.from(event.clipboardData?.files ?? []);
     const html = new DOMParser().parseFromString(event.clipboardData?.getData('text/html') ?? '', 'text/html');
     if (!files.length || html.body.textContent?.trim()) return false;
-    addImages(files);
+    addMedia(files);
     return true;
   }
 
@@ -58,7 +61,7 @@
     const files = Array.from(event.dataTransfer?.files ?? []);
     if (moved || !files.length) return false;
     event.preventDefault();
-    addImages(files, editor?.view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos);
+    addMedia(files, editor?.view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos);
     return true;
   }
 
@@ -97,6 +100,6 @@
 </script>
 
 <div class="border rounded flex flex-col">
-  <FormatButtonGroup {editor} onImages={addImages} />
+  <FormatButtonGroup {editor} onMedia={addMedia} />
   <div bind:this={element}></div>
 </div>

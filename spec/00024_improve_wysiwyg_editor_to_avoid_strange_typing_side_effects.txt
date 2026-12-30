@@ -14,5 +14,5 @@ Implementation Notes:
 - An empty article can't be published, and the example is only a placeholder.
 - Lists, quotes, links, code and tables are styled in articles as they are in the editor.
 - The writer gives an article a name, not a path. Its file name is made from it, e.g. `my-first-article.md` for `My first article!`.
-- Images can be added with a button, pasted or dropped. They are stored next to the article when it is saved, with a hash of their content in the name, so that they can't replace others.
+- Images, and MP4 and WebM videos, can be added with a button, pasted or dropped. They are stored next to the article when it is saved, with a hash of their content in the name, so that they can't replace others.
 - The writer is asked before an article with the same file name is replaced, unless they saved it on the same page. Nothing is saved if that can't be checked.

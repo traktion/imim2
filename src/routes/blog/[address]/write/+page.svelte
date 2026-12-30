@@ -6,7 +6,7 @@
   let address = '';
   $: address = data?.address ?? '';
   let title = '';
-  let images: File[] = [];
+  let media: File[] = [];
   /** The article in Markdown, which both editors change. */
   let content = '';
   let statusMsg = '';
@@ -53,7 +53,7 @@ Images: ![alt](http://traktion/markdown-article.png)`;
         }
       }
       existing = '';
-      await saveArticle(address, title, content, images, (status) => (statusMsg = status));
+      await saveArticle(address, title, content, media, (status) => (statusMsg = status));
       savedAs = fileName;
       statusMsg = 'Article created and pointer updated successfully';
     } catch (err: any) {
@@ -92,7 +92,7 @@ Images: ![alt](http://traktion/markdown-article.png)`;
     </fieldset>
 
     {#if editor === 'wysiwyg'}
-      <WysiwygEditor bind:markdown={content} bind:images {address} onError={(message) => (statusMsg = `Error: ${message}`)} placeholder="Start writing your article..." />
+      <WysiwygEditor bind:markdown={content} bind:media {address} onMessage={(message) => (statusMsg = message)} placeholder="Start writing your article..." />
     {:else}
       <div>
         <label class="block text-sm" for="content">Content</label>

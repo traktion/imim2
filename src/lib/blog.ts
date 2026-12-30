@@ -24,14 +24,14 @@ export async function articleExists(name: string, title: string, fetchFn: typeof
 
 /**
  * Adds an article to a blog, or replaces it, and points the blog's name at the result. The file name
- * is made from the title. Only the images that the article uses are added, next to it.
+ * is made from the title. Only the images and videos that the article uses are added, next to it.
  * This is only stored by the local AntTP, until the blog is published.
  */
 export async function saveArticle(
   name: string,
   title: string,
   markdown: string,
-  images: File[] = [],
+  media: File[] = [],
   onStatus: (status: string) => void = () => {},
   fetchFn: typeof fetch = fetch
 ): Promise<void> {
@@ -41,7 +41,7 @@ export async function saveArticle(
   onStatus('Uploading article...');
   const body = new FormData();
   body.append('files', new File([markdown], fileName, { type: 'text/markdown' }), fileName);
-  for (const image of images.filter((image) => markdown.includes(image.name))) body.append('files', image, image.name);
+  for (const file of media.filter((file) => markdown.includes(file.name))) body.append('files', file, file.name);
   const res = await apiFetch(apiUrl('multipart', 'archive', name), {
     method: 'PUT',
     headers: { 'accept': 'application/json', 'x-store-type': 'disk' },
