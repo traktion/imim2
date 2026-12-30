@@ -68,5 +68,5 @@ Then the page reports a network error, and offers to try again
 - If the blog's name leads elsewhere once the archive is stored, e.g. as an article was saved in another tab, the PNR isn't updated, as that would undo the change.
 - AntTP only answers `GET /permissions` when it was started with `--app-permissions`. Without it, a write without a response is reported as before, with a list of what to check.
 - `GET /command/{id}` needs permission too. If it is lost while a write is followed, its result is unknown.
-- `/permissions` is checked before articles with images or videos are uploaded.
+- Before articles with images or videos are uploaded, `GET /command` is sent, as it needs the same permission as a write. `/permissions` can't be used for this, as it is never refused, and the browser only asks the user when a request is.
 - The button of the write page is now called "Save", as it only saves the article locally.

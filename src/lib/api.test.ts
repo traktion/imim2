@@ -69,10 +69,14 @@ describe('api', () => {
       expect(read.mock).toHaveBeenCalledTimes(1);
     });
 
-    it('can be checked before a write', async () => {
-      await expect(requirePermission(vi.fn(state('undecided')) as any)).rejects.toMatchObject({ reason: 'undecided' });
-      await expect(requirePermission(vi.fn(state('allowed')) as any)).resolves.toBeUndefined();
-      await expect(requirePermission(vi.fn().mockResolvedValue({ ok: false, status: 404 }) as any)).resolves.toBeUndefined();
+    it('can be checked before a write, with a request that is refused, as the browser only asks the user then', async () => {
+      const refused = vi.fn(async (url: string) => {
+        if (url === '//v1.rest.api/permissions') return state('undecided')();
+        throw new TypeError('Failed to fetch');
+      });
+      await expect(requirePermission(refused as any)).rejects.toMatchObject({ reason: 'undecided' });
+      expect(refused.mock.calls[0][0]).toBe('//v1.rest.api/command?limit=1');
+      await expect(requirePermission(vi.fn().mockResolvedValue({ ok: true, status: 200 }) as any)).resolves.toBeUndefined();
     });
   });
 });

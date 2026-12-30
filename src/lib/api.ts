@@ -41,10 +41,14 @@ async function permissionError(fetchFn: typeof fetch): Promise<{ state?: string;
   }
 }
 
-/** Fails if AntTP would refuse a write, to find out before a large upload is sent. */
+/**
+ * Fails if AntTP would refuse a write, to find out before a large upload is sent.
+ *
+ * It lists a command, which needs the same permission as a write but changes nothing. Asking for
+ * `/permissions` isn't enough, as the browser only asks the user once a request was refused.
+ */
 export async function requirePermission(fetchFn: typeof fetch = fetch): Promise<void> {
-  const { error } = await permissionError(fetchFn);
-  if (error) throw error;
+  await apiFetch(`${apiUrl('command')}?limit=1`, { headers: { 'accept': 'application/json' }, cache: 'no-store' }, fetchFn);
 }
 
 /** Whether AntTP only answers a request for apps that the user has allowed. */

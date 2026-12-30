@@ -53,17 +53,21 @@ describe('blog', () => {
     });
 
     it('adds the images that the article uses', async () => {
-      const mockFetch = vi.fn().mockResolvedValueOnce(ok({ state: 'allowed' })).mockResolvedValueOnce(ok({ address: ADDRESS })).mockResolvedValueOnce(ok({}));
+      const mockFetch = vi.fn().mockResolvedValueOnce(ok({ commands: [] })).mockResolvedValueOnce(ok({ address: ADDRESS })).mockResolvedValueOnce(ok({}));
       const images = [new File(['1'], 'used-1.png'), new File(['2'], 'removed-2.png')];
       await saveArticle('traktion', 'a', '![x](used-1.png)', images, undefined, mockFetch as any);
       expect(mockFetch.mock.calls[1][1].body.getAll('files').map((file: File) => file.name)).toEqual(['a.md', 'used-1.png']);
     });
 
     it('uploads no images when IMIM is not allowed', async () => {
-      const mockFetch = vi.fn().mockResolvedValue(ok({ origin: 'anttp://imim', state: 'undecided' }));
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const mockFetch = vi.fn(async (url: string) => {
+        if (url.endsWith('/permissions')) return ok({ origin: 'anttp://imim', state: 'undecided' });
+        throw new TypeError('Failed to fetch');
+      });
       await expect(saveArticle('traktion', 'a', '![x](used-1.png)', [new File(['1'], 'used-1.png')], undefined, mockFetch as any))
         .rejects.toMatchObject({ reason: 'undecided' });
-      expect(mockFetch.mock.calls.map(([url]) => url)).toEqual(['//v1.rest.api/permissions']);
+      expect(mockFetch.mock.calls.map(([url]) => url)).toEqual(['//v1.rest.api/command?limit=1', '//v1.rest.api/permissions']);
     });
 
     it('uploads nothing without a usable name', async () => {
