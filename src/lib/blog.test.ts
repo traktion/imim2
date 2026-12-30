@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { articleExists, isAddress, publishBlog, saveArticle } from './blog';
+import { articleExists, isAddress, publishBlog, saveArticle, type PublishStatus } from './blog';
 
 const ADDRESS = 'ab'.repeat(32);
 const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
@@ -91,11 +91,11 @@ describe('blog', () => {
       });
     }
     const requests = (mock: any) => mock.mock.calls.map(([url, init]: any) => `${init?.method ?? 'GET'} ${url.replace('//v1.rest.api', '')}`);
-    const publish = (mock: any, onStatus?: (status: string) => void) => publishBlog('traktion', onStatus, mock);
+    const publish = (mock: any, onStatus?: (status: PublishStatus) => void) => publishBlog('traktion', onStatus, mock);
 
     it('sends the pointer once the archive is stored, both to the network', async () => {
       const mock = anttp();
-      const statuses: string[] = [];
+      const statuses: PublishStatus[] = [];
       expect(await publish(mock, (status) => statuses.push(status))).toEqual({ state: 'published' });
 
       expect(requests(mock)).toEqual([
@@ -103,8 +103,16 @@ describe('blog', () => {
       ]);
       expect(mock.mock.calls[1][1].headers).toMatchObject({ 'x-store-type': 'network' });
       expect(mock.mock.calls[4]).toEqual(pointerUpdate('network'));
-      expect(statuses).toContain('Articles: queued');
-      expect(statuses).toContain('Blog name: queued');
+      expect(statuses).toContainEqual({ step: 'upload', message: 'queued' });
+      expect(statuses).toContainEqual({ step: 'switch', message: 'queued' });
+    });
+
+    it('tells how much is uploaded once a chunk is stored', async () => {
+      const states = [0, 1].map((stored) => ({ state: 'RUNNING', stage: 'STORING', progress: { stored, total: 4 } }));
+      const statuses: PublishStatus[] = [];
+      const json = async () => states.shift() ?? { state: 'COMPLETED' };
+      await publish(anttp({ commands: { 1: { ok: true, status: 200, json } } }), (status) => statuses.push(status));
+      expect(statuses.filter(({ message }) => message.startsWith('storing')).map(({ step, done }) => [step, done])).toEqual([['upload', undefined], ['upload', 0.25]]);
     });
 
     it('leaves the pointer alone when the archive is refused, or has no address', async () => {
@@ -124,7 +132,7 @@ describe('blog', () => {
     it('leaves the pointer alone when it is not known whether the archive is stored', async () => {
       for (const options of [{ commands: { 1: failed(404) } }, { archive: ok({ address: ADDRESS }) }]) {
         const mock = anttp(options);
-        expect(await publish(mock)).toEqual({ state: 'unknown', message: expect.stringContaining('was not updated') });
+        expect(await publish(mock)).toEqual({ state: 'unknown', message: expect.stringContaining('still see the previous version') });
         expect(requests(mock)).not.toContain('PATCH /pnr/traktion');
       }
     });

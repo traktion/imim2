@@ -1,12 +1,13 @@
 <script lang="ts">
   import { ApiError } from '$lib/api';
-  import { publishBlog } from '$lib/blog';
+  import { publishBlog, type PublishStatus } from '$lib/blog';
   import WriteError from '$lib/WriteError.svelte';
   export let data: { address: string };
   const address = data?.address ?? '';
   $: pageTitle = `${address} - Publish - IMIM 2.0`;
 
-  let status: { type: 'progress' | 'published' | 'unknown'; message: string } | undefined;
+  let progress: PublishStatus | undefined;
+  let result: { type: 'published' | 'unknown'; message: string } | undefined;
   let error: { message: string; reason?: ApiError['reason'] } | undefined;
   let isLoading = false;
 
@@ -14,23 +15,27 @@
     if (isLoading) return;
     isLoading = true;
     error = undefined;
-    status = { type: 'progress', message: 'Starting...' };
+    result = undefined;
 
     try {
-      const outcome = await publishBlog(address, (message) => (status = { type: 'progress', message }));
-      status = outcome.state === 'published'
+      const outcome = await publishBlog(address, (status) => (progress = status));
+      result = outcome.state === 'published'
         ? { type: 'published', message: 'Your blog is published on the Autonomi network.' }
         : { type: 'unknown', message: outcome.message };
     } catch (err: any) {
-      status = undefined;
       error = { message: err?.message || String(err), reason: err instanceof ApiError ? err.reason : undefined };
     } finally {
+      progress = undefined;
       isLoading = false;
     }
   }
 
+  const STEPS = [
+    { step: 'upload', label: 'Upload the content' },
+    { step: 'switch', label: 'Make it visible to others' }
+  ];
+
   const COLOURS = {
-    progress: 'bg-sky-50 text-sky-800 border-sky-200',
     published: 'bg-green-50 text-green-700 border-green-200',
     unknown: 'bg-amber-50 text-amber-900 border-amber-300'
   };
@@ -58,14 +63,25 @@
     </button>
   </div>
 
-  {#if error}
-    <WriteError {...error} onRetry={publish} />
-  {:else if status}
-    <div class="p-3 rounded text-sm border {COLOURS[status.type]}" role="status">
-      <p>{status.message}</p>
-      {#if status.type === 'progress'}
-        <p class="mt-1">Keep this page open. The blog's name is only updated once its articles are on the network.</p>
-      {/if}
+  {#if progress}
+    {@const current = STEPS.findIndex(({ step }) => step === progress?.step)}
+    <div class="p-3 rounded text-sm border bg-sky-50 text-sky-800 border-sky-200 space-y-3" role="status">
+      {#each STEPS as { step, label }, i (step)}
+        <div class:opacity-50={i > current}>
+          <p><span class="font-medium">{label}:</span> {i < current ? 'done' : i > current ? 'waiting' : progress.message}</p>
+          {#if i === current && progress.done === undefined}
+            <!-- without a value, the bar is animated -->
+            <progress class="w-full accent-sky-600" aria-label={label}></progress>
+          {:else}
+            <progress class="w-full accent-sky-600" aria-label={label} value={i < current ? 1 : i > current ? 0 : progress.done} max="1"></progress>
+          {/if}
+        </div>
+      {/each}
+      <p>Keep this page open until it has finished. Others will only see your changes at the end, once all of the content is on the network.</p>
     </div>
+  {:else if error}
+    <WriteError {...error} onRetry={publish} />
+  {:else if result}
+    <div class="p-3 rounded text-sm border {COLOURS[result.type]}" role="status">{result.message}</div>
   {/if}
 </div>

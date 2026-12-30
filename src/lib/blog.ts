@@ -58,6 +58,14 @@ export async function saveArticle(
   await updatePointer(name, address, 'disk', fetchFn);
 }
 
+/** What publishing is doing: `upload` sends the content, then `switch` makes it visible to others. */
+export interface PublishStatus {
+  step: 'upload' | 'switch';
+  message: string;
+  /** Part of the step that is done, from 0 to 1. Not set when it can't be measured. */
+  done?: number;
+}
+
 /** Whether a blog was published. `unknown` has a message for the user. */
 export type PublishOutcome = { state: 'published' } | { state: 'unknown'; message: string };
 
@@ -67,41 +75,46 @@ export type PublishOutcome = { state: 'published' } | { state: 'unknown'; messag
  */
 export async function publishBlog(
   name: string,
-  onStatus: (status: string) => void = () => {},
+  onStatus: (status: PublishStatus) => void = () => {},
   fetchFn: typeof fetch = fetch
 ): Promise<PublishOutcome> {
   requireName(name);
 
-  async function follow(what: string, ids: string[] | undefined): Promise<Outcome> {
-    onStatus(`${what}: queued`);
+  async function follow(step: PublishStatus['step'], ids: string[] | undefined): Promise<Outcome> {
+    onStatus({ step, message: 'queued' });
     // versions of AntTP that give no commands can't tell whether a write was stored
     if (!ids) return { state: 'unknown', error: 'this version of AntTP doesn\'t show the progress of writes' };
-    return followCommands(ids, (progress) => onStatus(`${what}: ${describeProgress(progress)}`), fetchFn);
+    return followCommands(ids, (progress) => onStatus({
+      step,
+      message: describeProgress(progress),
+      // it takes a while until the first chunk is stored, which shouldn't look as if nothing happens
+      done: progress.stored && progress.total ? progress.stored / progress.total : undefined
+    }), fetchFn);
   }
 
-  onStatus('Articles: sending to AntTP');
+  onStatus({ step: 'upload', message: 'sending to AntTP' });
   const before = await currentAddress(name, fetchFn);
   const res = await apiFetch(apiUrl('archive', name), {
     method: 'POST',
     headers: { 'accept': 'application/json', 'x-store-type': 'network' }
   }, fetchFn);
   const { address, commandIds } = await uploadedArchive(res, 'Failed to persist archive to network');
-  const archive = await follow('Articles', commandIds);
-  if (archive.state === 'failed') throw new Error(`The articles did not reach the network, so the blog's name was not updated: ${archive.error}`);
+  const archive = await follow('upload', commandIds);
+  if (archive.state === 'failed') throw new Error(`The new content did not reach the network, so others still see the previous version of the blog: ${archive.error}`);
   if (archive.state !== 'stored') {
-    return { state: 'unknown', message: `It isn't known whether the articles reached the network${reason(archive)}. The blog's name was not updated, so publish again later.` };
+    return { state: 'unknown', message: `It isn't known whether the new content reached the network${reason(archive)}. Others still see the previous version of the blog, so publish it again later.` };
   }
 
   // an article may have been saved in the meantime, which the name would no longer lead to
   if (await currentAddress(name, fetchFn) !== before) {
-    throw new Error('The blog was changed while it was being published, so its name was not updated on the network. Publish it again');
+    throw new Error('The blog was changed while it was being published, so others still see the previous version. Publish it again');
   }
 
-  onStatus('Blog name: sending to AntTP');
-  const pointer = await follow('Blog name', await updatePointer(name, address, 'network', fetchFn));
-  if (pointer.state === 'failed') throw new Error(`The articles are on the network, but the blog's name could not be updated: ${pointer.error}`);
+  onStatus({ step: 'switch', message: 'sending to AntTP' });
+  const pointer = await follow('switch', await updatePointer(name, address, 'network', fetchFn));
+  if (pointer.state === 'failed') throw new Error(`The new content is on the network, but the blog could not be switched to it, so others still see the previous version: ${pointer.error}`);
   if (pointer.state !== 'stored') {
-    return { state: 'unknown', message: `The articles are on the network, but it isn't known whether the blog's name was updated${reason(pointer)}. Check the blog later, before you publish it again.` };
+    return { state: 'unknown', message: `The new content is on the network, but it isn't known whether others can see it yet${reason(pointer)}. Check the blog later, before you publish it again.` };
   }
   return { state: 'published' };
 }
