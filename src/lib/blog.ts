@@ -1,4 +1,5 @@
 import { apiFetch, apiUrl } from './api';
+import { articleFileName } from './files';
 
 /** Seconds that AntTP caches where a blog's name leads. */
 const RECORD_TTL = 60;
@@ -10,22 +11,37 @@ export function isAddress(value: string): boolean {
   return /^[0-9a-f]{64}$/i.test(value);
 }
 
+/** Whether a blog already has an article that would be replaced by one with this title. */
+export async function articleExists(name: string, title: string, fetchFn: typeof fetch = fetch): Promise<boolean> {
+  requireName(name);
+  const fileName = articleFileName(title);
+  const res = await apiFetch(apiUrl('archive', name), { headers: { 'accept': 'application/json' } }, fetchFn);
+  if (!res.ok) throw new Error(`Failed to check for an article with this name (${res.status})`);
+  const { items } = await res.json();
+  if (!Array.isArray(items)) throw new Error('Failed to check for an article with this name: AntTP gave no list of files');
+  return items.some((item: { path: string }) => item.path === fileName);
+}
+
 /**
- * Adds an article to a blog, or replaces it, and points the blog's name at the result.
+ * Adds an article to a blog, or replaces it, and points the blog's name at the result. The file name
+ * is made from the title. Only the images and videos that the article uses are added, next to it.
  * This is only stored by the local AntTP, until the blog is published.
  */
 export async function saveArticle(
   name: string,
-  path: string,
+  title: string,
   markdown: string,
+  media: File[] = [],
   onStatus: (status: string) => void = () => {},
   fetchFn: typeof fetch = fetch
 ): Promise<void> {
   requireName(name);
+  const fileName = articleFileName(title);
 
   onStatus('Uploading article...');
   const body = new FormData();
-  body.append('files', new File([markdown], path, { type: 'text/markdown' }), path);
+  body.append('files', new File([markdown], fileName, { type: 'text/markdown' }), fileName);
+  for (const file of media.filter((file) => markdown.includes(file.name))) body.append('files', file, file.name);
   const res = await apiFetch(apiUrl('multipart', 'archive', name), {
     method: 'PUT',
     headers: { 'accept': 'application/json', 'x-store-type': 'disk' },

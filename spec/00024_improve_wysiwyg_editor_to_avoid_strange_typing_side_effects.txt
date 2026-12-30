@@ -1,0 +1,18 @@
+Improve WYSIWYG editor to avoid strange typing side effects
+As a blog writer
+I want to use the WYSIWYG editor without having strange side effects (white space, carriage returns, etc)
+So that I can easily write an article without needing to understand markdown
+
+Implementation Notes:
+
+- The editor is Tiptap, instead of a contenteditable element with document.execCommand. The old one was rendered again with every key press, which moved the caret, and its HTML was different in each browser.
+- The article is kept as Markdown, which both editors change. Opening the WYSIWYG editor doesn't change it, only editing does.
+- Editing in the WYSIWYG editor writes the whole article again, so HTML in it that the editor doesn't know is left out. Videos and audio are kept.
+- Line breaks are written as a backslash at the end of the line, as spaces there are easily lost.
+- Typed characters that have a meaning in Markdown or HTML are escaped, so that they are shown as they were typed.
+- There is no underline button any more, as Markdown can't underline text.
+- An empty article can't be published, and the example is only a placeholder.
+- Lists, quotes, links, code and tables are styled in articles as they are in the editor.
+- The writer gives an article a name, not a path. Its file name is made from it, e.g. `my-first-article.md` for `My first article!`.
+- Images, and MP4 and WebM videos, can be added with a button, pasted or dropped. They are stored next to the article when it is saved, with a hash of their content in the name, so that they can't replace others.
+- The writer is asked before an article with the same file name is replaced, unless they saved it on the same page. Nothing is saved if that can't be checked.
