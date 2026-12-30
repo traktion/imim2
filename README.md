@@ -64,6 +64,14 @@ anttp --cors-allowed-origins http://localhost:5173,http://<IMIM2_HOST>
 
 Browsing blogs works without this, but writing, publishing and comments don't.
 
+If AntTP was started with `--app-permissions`, it ignores that list for the API, and you allow IMIM when your browser asks, or with:
+
+```bash
+anttp apps allow anttp://<IMIM2_HOST>
+```
+
+IMIM tells you when it isn't allowed to write, and keeps what you wrote so that you can try again. You have to allow it again after each release of IMIM, but not after you publish an article.
+
 ### Comments
 
 Comments are `TXT` records in signed [PNRs](https://github.com/traktion/AntTP/blob/master/docs/data_types/pnr.md#signed-zones). Each comment has a PNR of its own, numbered in the order that they were added. To write them:

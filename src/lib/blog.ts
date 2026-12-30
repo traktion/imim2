@@ -1,4 +1,5 @@
-import { apiFetch, apiUrl } from './api';
+import { apiFetch, apiUrl, requirePermission } from './api';
+import { describeProgress, followCommands, type Outcome } from './commands';
 import { articleFileName } from './files';
 
 /** Seconds that AntTP caches where a blog's name leads. */
@@ -38,38 +39,75 @@ export async function saveArticle(
   requireName(name);
   const fileName = articleFileName(title);
 
+  const used = media.filter((file) => markdown.includes(file.name));
+  // a browser may send all of an upload before it tells that it was refused
+  if (used.length > 0) await requirePermission(fetchFn);
+
   onStatus('Uploading article...');
   const body = new FormData();
   body.append('files', new File([markdown], fileName, { type: 'text/markdown' }), fileName);
-  for (const file of media.filter((file) => markdown.includes(file.name))) body.append('files', file, file.name);
+  for (const file of used) body.append('files', file, file.name);
   const res = await apiFetch(apiUrl('multipart', 'archive', name), {
     method: 'PUT',
     headers: { 'accept': 'application/json', 'x-store-type': 'disk' },
     body
   }, fetchFn);
-  const address = await archiveAddress(res, 'Failed to upload article');
+  const { address } = await uploadedArchive(res, 'Failed to upload article');
 
   onStatus('Updating pointer...');
   await updatePointer(name, address, 'disk', fetchFn);
 }
 
-/** Sends a blog to the network: its archive first, then the name that leads to it. */
+/** Whether a blog was published. `unknown` has a message for the user. */
+export type PublishOutcome = { state: 'published' } | { state: 'unknown'; message: string };
+
+/**
+ * Sends a blog to the network: its archive first, then the name that leads to it. The name is only
+ * sent once the archive is stored, so that it never leads to data that isn't there.
+ */
 export async function publishBlog(
   name: string,
   onStatus: (status: string) => void = () => {},
   fetchFn: typeof fetch = fetch
-): Promise<void> {
+): Promise<PublishOutcome> {
   requireName(name);
 
-  onStatus('Persisting archive to network...');
+  async function follow(what: string, ids: string[] | undefined): Promise<Outcome> {
+    onStatus(`${what}: queued`);
+    // versions of AntTP that give no commands can't tell whether a write was stored
+    if (!ids) return { state: 'unknown', error: 'this version of AntTP doesn\'t show the progress of writes' };
+    return followCommands(ids, (progress) => onStatus(`${what}: ${describeProgress(progress)}`), fetchFn);
+  }
+
+  onStatus('Articles: sending to AntTP');
+  const before = await currentAddress(name, fetchFn);
   const res = await apiFetch(apiUrl('archive', name), {
     method: 'POST',
     headers: { 'accept': 'application/json', 'x-store-type': 'network' }
   }, fetchFn);
-  const address = await archiveAddress(res, 'Failed to persist archive to network');
+  const { address, commandIds } = await uploadedArchive(res, 'Failed to persist archive to network');
+  const archive = await follow('Articles', commandIds);
+  if (archive.state === 'failed') throw new Error(`The articles did not reach the network, so the blog's name was not updated: ${archive.error}`);
+  if (archive.state !== 'stored') {
+    return { state: 'unknown', message: `It isn't known whether the articles reached the network${reason(archive)}. The blog's name was not updated, so publish again later.` };
+  }
 
-  onStatus('Persisting pointer to network...');
-  await updatePointer(name, address, 'network', fetchFn);
+  // an article may have been saved in the meantime, which the name would no longer lead to
+  if (await currentAddress(name, fetchFn) !== before) {
+    throw new Error('The blog was changed while it was being published, so its name was not updated on the network. Publish it again');
+  }
+
+  onStatus('Blog name: sending to AntTP');
+  const pointer = await follow('Blog name', await updatePointer(name, address, 'network', fetchFn));
+  if (pointer.state === 'failed') throw new Error(`The articles are on the network, but the blog's name could not be updated: ${pointer.error}`);
+  if (pointer.state !== 'stored') {
+    return { state: 'unknown', message: `The articles are on the network, but it isn't known whether the blog's name was updated${reason(pointer)}. Check the blog later, before you publish it again.` };
+  }
+  return { state: 'published' };
+}
+
+function reason(outcome: Outcome): string {
+  return 'error' in outcome ? ` (${outcome.error})` : '';
 }
 
 function requireName(name: string) {
@@ -78,19 +116,29 @@ function requireName(name: string) {
   }
 }
 
-async function archiveAddress(res: Response, error: string): Promise<string> {
+async function uploadedArchive(res: Response, error: string): Promise<{ address: string; commandIds?: string[] }> {
   if (!res.ok) throw new Error(`${error} (${res.status})`);
-  const { address } = await res.json();
+  const { address, command_ids } = await res.json();
   if (!address) throw new Error(`${error}: AntTP gave no address`);
-  return address;
+  return { address, commandIds: command_ids };
 }
 
-/** Points the bare name at an archive. The other records of its PNR are kept, and whether it is signed. */
-async function updatePointer(name: string, address: string, storeType: StoreType, fetchFn: typeof fetch) {
+/** Where the bare name leads for now. Undefined if AntTP doesn't say. */
+async function currentAddress(name: string, fetchFn: typeof fetch): Promise<string | undefined> {
+  const res = await apiFetch(apiUrl('pnr', name), { headers: { 'accept': 'application/json' } }, fetchFn);
+  return res.ok ? (await res.json()).records?.['']?.address : undefined;
+}
+
+/**
+ * Points the bare name at an archive. The other records of its PNR are kept, and whether it is signed.
+ * Gives the commands that send it to the network.
+ */
+async function updatePointer(name: string, address: string, storeType: StoreType, fetchFn: typeof fetch): Promise<string[] | undefined> {
   const res = await apiFetch(apiUrl('pnr', name), {
     method: 'PATCH',
     headers: { 'accept': 'application/json', 'content-type': 'application/json', 'x-store-type': storeType },
     body: JSON.stringify({ name, records: { '': { address, record_type: 'A', ttl: RECORD_TTL } } })
   }, fetchFn);
   if (!res.ok) throw new Error(`Failed to update pointer (${res.status})`);
+  return (await res.json()).command_ids;
 }

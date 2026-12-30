@@ -289,6 +289,12 @@ describe('comments utility', () => {
       expect(result.error).toContain('may have been sent');
     });
 
+    it('tells when IMIM is not allowed to write', async () => {
+      const base = anttp({}, { onWrite: () => { throw new TypeError('Failed to fetch'); } });
+      const mock = async (url: string, init: any) => url === `${API}/permissions` ? respond(200, { origin: 'anttp://imim', state: 'undecided' }) : base(url, init);
+      expect(await publish(mock)).toMatchObject({ success: false, reason: 'undecided' });
+    });
+
     it('fails when the network could not store it for another reason', async () => {
       const mock = anttp({}, { commands: { 2: respond(200, { state: 'FAILED', error: { message: 'no funds' } }) } });
       const result = await publish(mock);

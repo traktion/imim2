@@ -1,25 +1,39 @@
 <script lang="ts">
+  import { ApiError } from '$lib/api';
   import { publishBlog } from '$lib/blog';
+  import WriteError from '$lib/WriteError.svelte';
   export let data: { address: string };
   const address = data?.address ?? '';
   $: pageTitle = `${address} - Publish - IMIM 2.0`;
 
-  let statusMsg = '';
+  let status: { type: 'progress' | 'published' | 'unknown'; message: string } | undefined;
+  let error: { message: string; reason?: ApiError['reason'] } | undefined;
   let isLoading = false;
 
   async function publish() {
+    if (isLoading) return;
     isLoading = true;
-    statusMsg = 'Starting publication to network...';
+    error = undefined;
+    status = { type: 'progress', message: 'Starting...' };
 
     try {
-      await publishBlog(address, (status) => (statusMsg = status));
-      statusMsg = 'Publishing successful! Your blog will soon be on the Autonomi network.';
+      const outcome = await publishBlog(address, (message) => (status = { type: 'progress', message }));
+      status = outcome.state === 'published'
+        ? { type: 'published', message: 'Your blog is published on the Autonomi network.' }
+        : { type: 'unknown', message: outcome.message };
     } catch (err: any) {
-      statusMsg = `Error: ${err.message || String(err)}`;
+      status = undefined;
+      error = { message: err?.message || String(err), reason: err instanceof ApiError ? err.reason : undefined };
     } finally {
       isLoading = false;
     }
   }
+
+  const COLOURS = {
+    progress: 'bg-sky-50 text-sky-800 border-sky-200',
+    published: 'bg-green-50 text-green-700 border-green-200',
+    unknown: 'bg-amber-50 text-amber-900 border-amber-300'
+  };
 </script>
 
 <svelte:head>
@@ -44,9 +58,14 @@
     </button>
   </div>
 
-  {#if statusMsg}
-    <div class="p-3 rounded text-sm {statusMsg.startsWith('Error') ? 'bg-red-50 text-red-700 border border-red-200' : 'bg-green-50 text-green-700 border border-green-200'}">
-      {statusMsg}
+  {#if error}
+    <WriteError {...error} onRetry={publish} />
+  {:else if status}
+    <div class="p-3 rounded text-sm border {COLOURS[status.type]}" role="status">
+      <p>{status.message}</p>
+      {#if status.type === 'progress'}
+        <p class="mt-1">Keep this page open. The blog's name is only updated once its articles are on the network.</p>
+      {/if}
     </div>
   {/if}
 </div>
