@@ -73,6 +73,16 @@ describe('commands', () => {
     expect(await result).toEqual({ state: 'stored' });
   });
 
+  it('reports the time and the last known progress while it can not be checked', async () => {
+    const onProgress = vi.fn();
+    const result = followCommands(['1'], onProgress, anttp({
+      1: [{ state: 'RUNNING', stage: 'STORING', progress: { stored: 2, total: 5 } }, 502, { state: 'COMPLETED' }]
+    }));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(await result).toEqual({ state: 'stored' });
+    expect(onProgress.mock.calls.map(([{ stored, elapsed }]) => [stored, elapsed])).toEqual([[2, 0], [2, 500]]);
+  });
+
   it('is unknown when IMIM is no longer allowed to check it', async () => {
     const mock = vi.fn(async (url: string) => {
       if (url.endsWith('/permissions')) return respond(200, { origin: 'anttp://imim', state: 'undecided' });

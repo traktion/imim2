@@ -85,12 +85,13 @@ describe('blog', () => {
 
   describe('publishBlog', () => {
     /** AntTP that queues the archive as command `1`, and the pointer as command `2`. */
-    function anttp(options: { archive?: any; pointer?: any; commands?: Record<string, any>; addresses?: string[] } = {}) {
+    function anttp(options: { archive?: any; pointer?: any; commands?: Record<string, any>; addresses?: string[]; lookups?: any[] } = {}) {
       const addresses = [...(options.addresses ?? [ADDRESS])];
       return vi.fn(async (url: string, init: any = {}) => {
         if (url.includes('/command/')) return options.commands?.[url.split('/').pop()!] ?? ok({ state: 'COMPLETED' });
         if (init.method === 'POST') return options.archive ?? ok({ address: ADDRESS, command_ids: ['1'] });
         if (init.method === 'PATCH') return options.pointer ?? ok({ command_ids: ['2'] });
+        if (options.lookups?.length) return options.lookups.shift();
         return ok({ records: { '': { address: addresses.length > 1 ? addresses.shift() : addresses[0] } } });
       });
     }
@@ -145,6 +146,17 @@ describe('blog', () => {
       const mock = anttp({ addresses: [ADDRESS, 'cd'.repeat(32)] });
       await expect(publish(mock)).rejects.toThrow('changed while it was being published');
       expect(requests(mock)).not.toContain('PATCH /pnr/traktion');
+    });
+
+    it('does not take a failed lookup for a change, or for no change', async () => {
+      const found = ok({ records: { '': { address: ADDRESS } } });
+      const before = anttp({ lookups: [failed(502)] });
+      await expect(publish(before)).rejects.toThrow('Failed to look up the blog (502)');
+      expect(requests(before)).toEqual(['GET /pnr/traktion']);
+
+      const after = anttp({ lookups: [found, failed(502)] });
+      await expect(publish(after)).rejects.toThrow(/content is on the network.*could not be checked.*502/);
+      expect(requests(after)).not.toContain('PATCH /pnr/traktion');
     });
 
     it('reports when the pointer is refused, fails, or is not known', async () => {

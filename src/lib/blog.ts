@@ -1,4 +1,4 @@
-import { apiFetch, apiUrl, requirePermission } from './api';
+import { ApiError, apiFetch, apiUrl, requirePermission } from './api';
 import { describeProgress, followCommands, type Outcome } from './commands';
 import { articleFileName } from './files';
 
@@ -106,7 +106,14 @@ export async function publishBlog(
   }
 
   // an article may have been saved in the meantime, which the name would no longer lead to
-  if (await currentAddress(name, fetchFn) !== before) {
+  let after: string | undefined;
+  try {
+    after = await currentAddress(name, fetchFn);
+  } catch (e) {
+    const message = `The new content is on the network, but others still see the previous version, as it could not be checked whether the blog was changed in the meantime. Publish it again. ${(e as Error).message}`;
+    throw e instanceof ApiError ? new ApiError(e.reason, message) : new Error(message);
+  }
+  if (after !== before) {
     throw new Error('The blog was changed while it was being published, so others still see the previous version. Publish it again');
   }
 
@@ -136,10 +143,12 @@ async function uploadedArchive(res: Response, error: string): Promise<{ address:
   return { address, commandIds: command_ids };
 }
 
-/** Where the bare name leads for now. Undefined if AntTP doesn't say. */
+/** Where the bare name leads for now. Undefined if it has no address. */
 async function currentAddress(name: string, fetchFn: typeof fetch): Promise<string | undefined> {
   const res = await apiFetch(apiUrl('pnr', name), { headers: { 'accept': 'application/json' } }, fetchFn);
-  return res.ok ? (await res.json()).records?.['']?.address : undefined;
+  // not the same as no address, or the blog would seem to have changed
+  if (!res.ok) throw new Error(`Failed to look up the blog (${res.status})`);
+  return (await res.json()).records?.['']?.address;
 }
 
 /**

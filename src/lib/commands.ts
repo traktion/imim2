@@ -70,6 +70,7 @@ export async function followCommands(
   let elapsed = 0;
   let changedAt = 0;
   let last = '';
+  let known: Omit<Progress, 'elapsed'> = {};
   while (true) {
     const unfinished: { id: string; command?: Command }[] = [];
     for (const id of waiting) {
@@ -102,15 +103,16 @@ export async function followCommands(
     waiting = unfinished.map(({ id }) => id);
     const command = unfinished.find(({ command }) => command)?.command;
     if (command) {
-      onProgress({
+      known = {
         stage: command.stage ?? undefined,
         attempt: command.attempt,
         maxAttempts: command.max_attempts,
         stored: command.progress?.stored,
-        total: command.progress?.total,
-        elapsed
-      });
+        total: command.progress?.total
+      };
     }
+    // also when nothing could be checked, so that callers can tell that it is slow
+    onProgress({ ...known, elapsed });
     const delay = elapsed >= SLOW_AFTER_MS ? SLOW_POLL_MS : POLL_MS;
     await new Promise((resolve) => setTimeout(resolve, delay));
     elapsed += delay;

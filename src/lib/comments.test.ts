@@ -330,6 +330,21 @@ describe('comments utility', () => {
       vi.useRealTimers();
     });
 
+    it('tells when it is slow, also while AntTP can not be reached', async () => {
+      vi.useFakeTimers();
+      const onSlow = vi.fn();
+      let isDown = true;
+      const mock = anttp({});
+      const result = publishComment('blog', 'article.md', 'Hello', undefined, onSlow,
+        (async (url: string, init: any) => isDown && url.includes('/command/') ? respond(502) : mock(url, init)) as any);
+      await vi.advanceTimersByTimeAsync(130_000);
+      expect(onSlow).toHaveBeenCalledTimes(1);
+      isDown = false;
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(await result).toMatchObject({ success: true, pending: false });
+      vi.useRealTimers();
+    });
+
     it('is pending when the network takes far too long', async () => {
       vi.useFakeTimers();
       const result = publish(anttp({}, { commands: { 1: respond(200, { state: 'RUNNING' }) } }));
