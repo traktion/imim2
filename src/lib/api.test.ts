@@ -1,5 +1,5 @@
-import { afterEach, describe, it, expect, vi } from 'vitest';
-import { apiFetch, apiUrl } from './api';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { apiFetch, apiUrl, requirePermission } from './api';
 
 describe('api', () => {
   afterEach(() => {
@@ -30,5 +30,53 @@ describe('api', () => {
     const mockFetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
     await expect(apiFetch('//v1.rest.api/pnr/a', undefined, mockFetch as any))
       .rejects.toThrow(/\(http:\/\/imim\) is in --cors-allowed-origins/);
+  });
+
+  describe('when a write gets no response', () => {
+    const write = (permissions: () => any, url = '//v1.rest.api/pnr/a', init: RequestInit | undefined = { method: 'PATCH' }) => {
+      const mock = vi.fn(async (called: string) => {
+        if (called === '//v1.rest.api/permissions') return permissions();
+        throw new TypeError('Failed to fetch');
+      });
+      return { mock, result: apiFetch(url, init, mock as any) };
+    };
+    const state = (state: string) => () => ({ ok: true, status: 200, json: async () => ({ origin: 'anttp://imim', state }) });
+
+    beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}); });
+
+    it('asks to allow IMIM when the user has not decided', async () => {
+      await expect(write(state('undecided')).result).rejects.toMatchObject({ reason: 'undecided', message: expect.stringContaining('anttp apps allow anttp://imim') });
+    });
+
+    it('says that IMIM is blocked', async () => {
+      await expect(write(state('blocked')).result).rejects.toMatchObject({ reason: 'blocked' });
+    });
+
+    it('is a network error when IMIM is allowed', async () => {
+      await expect(write(state('allowed')).result).rejects.toMatchObject({ reason: 'network', message: expect.stringContaining('Try again') });
+    });
+
+    it('lists what to check when AntTP has no permissions, or can not be reached', async () => {
+      for (const permissions of [() => ({ ok: false, status: 404 }), () => { throw new TypeError('Failed to fetch'); }]) {
+        await expect(write(permissions).result).rejects.toMatchObject({ reason: 'network', message: expect.stringContaining('--cors-allowed-origins') });
+      }
+    });
+
+    it('also checks for commands, but not for other reads, as they need no permission', async () => {
+      await expect(write(state('undecided'), '//v1.rest.api/command/1', {}).result).rejects.toMatchObject({ reason: 'undecided' });
+      const read = write(state('undecided'), '//v1.rest.api/pnr/a', {});
+      await expect(read.result).rejects.toMatchObject({ reason: 'network' });
+      expect(read.mock).toHaveBeenCalledTimes(1);
+    });
+
+    it('can be checked before a write, with a request that is refused, as the browser only asks the user then', async () => {
+      const refused = vi.fn(async (url: string) => {
+        if (url === '//v1.rest.api/permissions') return state('undecided')();
+        throw new TypeError('Failed to fetch');
+      });
+      await expect(requirePermission(refused as any)).rejects.toMatchObject({ reason: 'undecided' });
+      expect(refused.mock.calls[0][0]).toBe('//v1.rest.api/command?limit=1');
+      await expect(requirePermission(vi.fn().mockResolvedValue({ ok: true, status: 200 }) as any)).resolves.toBeUndefined();
+    });
   });
 });

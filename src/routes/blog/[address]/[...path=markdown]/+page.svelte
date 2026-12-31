@@ -4,6 +4,8 @@
   import { marked } from 'marked';
   import { rewriteUrls } from '$lib/utils';
   import { isAddress } from '$lib/blog';
+  import type { FailureReason } from '$lib/api';
+  import WriteError from '$lib/WriteError.svelte';
   import { getComments, MAX_COMMENT_LENGTH, publishComment, renderComment, toThread, type Comment } from '$lib/comments';
 
   export let data: PageData & { error?: string };
@@ -24,6 +26,7 @@
   let newCommentText = '';
   let isPublishing = false;
   let publishError = '';
+  let publishErrorReason: FailureReason | undefined;
   let publishNote = '';
   let replyTo: Comment | undefined;
   let isSlow = false;
@@ -106,6 +109,7 @@
       loadComments();
     } else {
       publishError = result.error || 'Failed to publish comment';
+      publishErrorReason = result.reason;
       isPublishing = false;
     }
   }
@@ -193,7 +197,7 @@
                 <div class="prose prose-sm text-sky-600 max-w-none italic border-l-2 border-sky-100 pl-3">{@html renderComment(replyTo.text)}</div>
               {/if}
               {#if publishError}
-                <p class="text-red-600 text-sm">{publishError}</p>
+                <WriteError message={publishError} reason={publishErrorReason} onRetry={handlePublish} />
               {/if}
               {#if isPublishing && isSlow}
                 <p class="text-sky-600 text-sm">This is taking longer than usual. Keep this page open, so that your comment can be sent again if someone else takes its place.</p>

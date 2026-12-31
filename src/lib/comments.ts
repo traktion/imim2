@@ -1,8 +1,9 @@
 import { Marked } from 'marked';
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex } from '@noble/hashes/utils';
-import { apiFetch, apiUrl } from './api';
+import { ApiError, apiFetch, apiUrl, type FailureReason } from './api';
 import { isAddress } from './blog';
+import { followCommands } from './commands';
 
 /** Longest text of a comment, in characters. Longer ones are not shown. */
 export const MAX_COMMENT_LENGTH = 5000;
@@ -16,11 +17,8 @@ const MAX_PNRS = 1000;
 const MAX_CREATE_ATTEMPTS = 10;
 /** Seconds that AntTP caches a comment's PNR. */
 const RECORD_TTL = 60;
-/** How often, and for how long, to check whether a comment has reached the network. It is slower after a while. */
-const POLL_MS = 500;
+/** How long a comment can take before the user is told that it is slow. */
 const SLOW_AFTER_MS = 2 * 60_000;
-const SLOW_POLL_MS = 5000;
-const STOP_AFTER_MS = 30 * 60_000;
 
 export interface Comment {
   /** Name of the PNR that holds it, and that it can be opened with. */
@@ -51,6 +49,8 @@ export interface PublishResult {
   /** The comment as it was stored, as AntTP may not find it for a minute. Not set while it is pending. */
   comment?: Comment;
   error?: string;
+  /** Why AntTP gave no response, if that is what failed. */
+  reason?: FailureReason;
 }
 
 /**
@@ -337,9 +337,17 @@ export async function publishComment(
       const name = commentPnrName(blog, path, number);
       const { status, body } = await createPnr({ name, records, is_signed: true }, fetchFn);
       if (status < 400) {
-        const outcome = await followCommands(JSON.parse(body).command_ids ?? [], onSlow, fetchFn);
-        if (outcome === 'unknown') return { success: true, pending: true };
-        if (outcome === 'stored') {
+        let isSlow = false;
+        const outcome = await followCommands(JSON.parse(body).command_ids ?? [], ({ elapsed }) => {
+          if (isSlow || elapsed < SLOW_AFTER_MS) return;
+          isSlow = true;
+          onSlow();
+        }, fetchFn);
+        // it can still be refused by the network, if someone else took the number at the same time
+        const isTaken = 'error' in outcome && /\bfinal\b|\bfork/i.test(outcome.error);
+        if (outcome.state === 'failed' && !isTaken) throw new Error(`The comment did not reach the network: ${outcome.error}`);
+        if (outcome.state === 'unknown' && !isTaken) return { success: true, pending: true };
+        if (!isTaken) {
           const comment = { pnr: name, number, text, time: Date.parse(content.time), edited: false, replyTo: replyTo?.pnr, author, verified: true as const };
           return { success: true, pending: false, comment };
         }
@@ -357,7 +365,7 @@ export async function publishComment(
     throw new Error('Others are commenting at the same time. Try again');
   } catch (e) {
     console.error('Error publishing comment:', e);
-    return { success: false, error: (e as Error).message };
+    return { success: false, error: (e as Error).message, ...(e instanceof ApiError && { reason: e.reason }) };
   }
 }
 
@@ -369,59 +377,10 @@ async function createPnr(pnr: object, fetchFn: typeof fetch): Promise<{ status: 
       body: JSON.stringify(pnr)
     }, fetchFn);
     return { status: res.status, body: await res.text() };
-  } catch {
+  } catch (e) {
+    if (e instanceof ApiError && e.reason !== 'network') throw e;
     // AntTP could be used just before, so it may have accepted it
     throw new Error('The connection to AntTP was lost, so your comment may have been sent. Reload the page to check before you try again');
-  }
-}
-
-/**
- * Waits for the writes of a comment to reach the network. They can still be refused there, if someone
- * else took the number at the same time.
- */
-async function followCommands(ids: string[], onSlow: () => void, fetchFn: typeof fetch): Promise<'stored' | 'taken' | 'unknown'> {
-  let waiting = ids;
-  let isUnknown = false;
-  let isSlow = false;
-  for (let waited = 0; waiting.length > 0;) {
-    const unfinished: string[] = [];
-    for (const id of waiting) {
-      const command = await getCommand(id, fetchFn);
-      if (command === 'unlisted') {
-        // e.g. AntTP was restarted
-        isUnknown = true;
-      } else if (command?.state === 'FAILED' || command?.state === 'ABORTED') {
-        const reason = command.error?.message ?? command.state;
-        if (/\bfinal\b|\bfork/i.test(reason)) return 'taken';
-        // paid for, or maybe, and kept by AntTP to be finished later
-        if (command.error?.kind !== 'UNRESOLVED') throw new Error(`The comment did not reach the network: ${reason}`);
-        isUnknown = true;
-      } else if (command?.state !== 'COMPLETED') {
-        unfinished.push(id);
-      }
-    }
-    waiting = unfinished;
-    if (waiting.length === 0) break;
-    if (waited >= STOP_AFTER_MS) return 'unknown';
-    if (waited >= SLOW_AFTER_MS && !isSlow) {
-      isSlow = true;
-      onSlow();
-    }
-    const delay = isSlow ? SLOW_POLL_MS : POLL_MS;
-    await new Promise((resolve) => setTimeout(resolve, delay));
-    waited += delay;
-  }
-  return isUnknown ? 'unknown' : 'stored';
-}
-
-/** A command, unless it is no longer listed. Undefined if it could not be checked for now. */
-async function getCommand(id: string, fetchFn: typeof fetch): Promise<{ state: string; error?: { kind?: string; message?: string } } | 'unlisted' | undefined> {
-  try {
-    const res = await apiFetch(apiUrl('command', id), { headers: { 'accept': 'application/json' } }, fetchFn);
-    if (res.status === 404) return 'unlisted';
-    return res.ok ? await res.json() : undefined;
-  } catch {
-    return undefined;
   }
 }
 

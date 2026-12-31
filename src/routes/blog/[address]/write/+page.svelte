@@ -1,6 +1,8 @@
 <script lang="ts">
   import { articleExists, saveArticle } from '$lib/blog';
+  import { ApiError } from '$lib/api';
   import { articleFileName } from '$lib/files';
+  import WriteError from '$lib/WriteError.svelte';
   import WysiwygEditor from '$lib/WysiwygEditor.svelte';
   export let data: { address: string };
   let address = '';
@@ -10,11 +12,15 @@
   /** The article in Markdown, which both editors change. */
   let content = '';
   let statusMsg = '';
+  let error: { message: string; reason?: ApiError['reason'] } | undefined;
+  let isSaved = false;
   let isSaving = false;
   /** File name of the article that would be replaced, while the user is asked about it. */
   let existing = '';
   /** File name that this article was last saved with. */
   let savedAs = '';
+  /** File name of the article that the user chose to replace, so that they aren't asked again if it fails. */
+  let confirmed = '';
 
   let editor: 'wysiwyg' | 'raw' = 'wysiwyg';
 
@@ -35,16 +41,20 @@ Images: ![alt](http://traktion/markdown-article.png)`;
 
   async function submit(replace = false) {
     if (isSaving) return;
+    statusMsg = '';
+    error = undefined;
+    isSaved = false;
     if (!content.trim()) {
-      statusMsg = 'Error: The article is empty';
+      error = { message: 'The article is empty' };
       return;
     }
 
     isSaving = true;
     try {
       const fileName = articleFileName(title);
+      if (replace) confirmed = fileName;
       // saving an article again that was written here isn't a surprise
-      if (!replace && fileName !== savedAs) {
+      if (fileName !== confirmed && fileName !== savedAs) {
         statusMsg = 'Checking the name...';
         if (await articleExists(address, title)) {
           existing = fileName;
@@ -55,9 +65,12 @@ Images: ![alt](http://traktion/markdown-article.png)`;
       existing = '';
       await saveArticle(address, title, content, media, (status) => (statusMsg = status));
       savedAs = fileName;
-      statusMsg = 'Article created and pointer updated successfully';
+      confirmed = '';
+      statusMsg = '';
+      isSaved = true;
     } catch (err: any) {
-      statusMsg = 'Error: ' + (err?.message || String(err));
+      statusMsg = '';
+      error = { message: err?.message || String(err), reason: err instanceof ApiError ? err.reason : undefined };
     } finally {
       isSaving = false;
     }
@@ -112,9 +125,16 @@ Images: ![alt](http://traktion/markdown-article.png)`;
         </div>
       </div>
     {:else}
-      <button class="bg-sky-600 text-white px-4 py-2 rounded disabled:opacity-50" type="submit" disabled={isSaving}>Publish</button>
+      <button class="bg-sky-600 text-white px-4 py-2 rounded disabled:opacity-50" type="submit" disabled={isSaving}>Save</button>
     {/if}
   </form>
+  {#if error}
+    <WriteError {...error} onRetry={() => submit()} />
+  {:else if isSaved}
+    <p class="text-sm" role="status">
+      Saved locally, so only you can see it. <a class="underline" href="/blog/{address}/publish">Publish the blog</a> to send it to the network.
+    </p>
+  {/if}
   {#if statusMsg}
     <p class="text-sm">{statusMsg}</p>
   {/if}

@@ -289,6 +289,12 @@ describe('comments utility', () => {
       expect(result.error).toContain('may have been sent');
     });
 
+    it('tells when IMIM is not allowed to write', async () => {
+      const base = anttp({}, { onWrite: () => { throw new TypeError('Failed to fetch'); } });
+      const mock = async (url: string, init: any) => url === `${API}/permissions` ? respond(200, { origin: 'anttp://imim', state: 'undecided' }) : base(url, init);
+      expect(await publish(mock)).toMatchObject({ success: false, reason: 'undecided' });
+    });
+
     it('fails when the network could not store it for another reason', async () => {
       const mock = anttp({}, { commands: { 2: respond(200, { state: 'FAILED', error: { message: 'no funds' } }) } });
       const result = await publish(mock);
@@ -321,6 +327,21 @@ describe('comments utility', () => {
       await vi.advanceTimersByTimeAsync(6_000);
       expect(await result).toMatchObject({ success: true, pending: false });
       expect(names(mock)).toEqual([name(1), name(2)]);
+      vi.useRealTimers();
+    });
+
+    it('tells when it is slow, also while AntTP can not be reached', async () => {
+      vi.useFakeTimers();
+      const onSlow = vi.fn();
+      let isDown = true;
+      const mock = anttp({});
+      const result = publishComment('blog', 'article.md', 'Hello', undefined, onSlow,
+        (async (url: string, init: any) => isDown && url.includes('/command/') ? respond(502) : mock(url, init)) as any);
+      await vi.advanceTimersByTimeAsync(130_000);
+      expect(onSlow).toHaveBeenCalledTimes(1);
+      isDown = false;
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(await result).toMatchObject({ success: true, pending: false });
       vi.useRealTimers();
     });
 
