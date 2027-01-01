@@ -20,13 +20,13 @@ const pnr = (record: object, signature = {}, more = {}) =>
 /** AntTP with these PNRs, by number. A number stands for an error with that status. */
 function anttp(pnrs: Record<number, object | number>, options: { claimed?: number[]; identity?: any; canSign?: boolean; onWrite?: (body: any) => any; commands?: Record<string, any> } = {}) {
   return vi.fn(async (url: string, init: any = {}) => {
-    if (url === `${API}/identity`) return options.identity ?? respond(200, { identity: ME, valid: true, key_status: 'current' });
+    if (url === `${API}/identities`) return options.identity ?? respond(200, { items: [{ identity: ME, valid: true, key_status: 'current' }] });
     if (url === `${API}/api-docs/openapi.json`) {
       return respond(200, { components: { schemas: { PnrZone: { properties: options.canSign === false ? {} : { is_signed: {} } } } } });
     }
-    if (url.startsWith(`${API}/command/`)) return options.commands?.[url.split('/').pop()!] ?? respond(200, { state: 'COMPLETED' });
+    if (url.startsWith(`${API}/commands/`)) return options.commands?.[url.split('/').pop()!] ?? respond(200, { state: 'COMPLETED' });
     if (init.method) return options.onWrite?.(JSON.parse(init.body)) ?? respond(201, { command_ids: ['1', '2'] });
-    if (url.startsWith(`${API}/pointer/`)) return respond(options.claimed?.some((number) => url.endsWith(`/${name(number)}`)) ? 200 : 404);
+    if (url.startsWith(`${API}/pointers/`)) return respond(options.claimed?.some((number) => url.endsWith(`/${name(number)}`)) ? 200 : 404);
     const found = Object.entries(pnrs).find(([number]) => url === `${API}/pnr/${name(Number(number))}`)?.[1];
     if (found === undefined) return respond(404);
     return typeof found === 'number' ? respond(found) : respond(200, found);
@@ -273,7 +273,7 @@ describe('comments utility', () => {
       const base = anttp({});
       let checks = 0;
       const mock = vi.fn(async (url: string, init: any) => {
-        if (url.endsWith('/command/1') && ++checks < 3) {
+        if (url.endsWith('/commands/1') && ++checks < 3) {
           if (checks === 1) throw new TypeError('Failed to fetch');
           return respond(502);
         }
@@ -318,7 +318,7 @@ describe('comments utility', () => {
       const mock = anttp({}, { onWrite: (body) => respond(201, { command_ids: [body.name === name(1) ? 'slow' : 'won'] }) });
       const onSlow = vi.fn();
       const result = publishComment('blog', 'article.md', 'Hello', undefined, onSlow,
-        (async (url: string, init: any) => url.endsWith('/command/slow') ? respond(200, state) : mock(url, init)) as any);
+        (async (url: string, init: any) => url.endsWith('/commands/slow') ? respond(200, state) : mock(url, init)) as any);
       await vi.advanceTimersByTimeAsync(119_000);
       expect(onSlow).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(60_000);
@@ -336,7 +336,7 @@ describe('comments utility', () => {
       let isDown = true;
       const mock = anttp({});
       const result = publishComment('blog', 'article.md', 'Hello', undefined, onSlow,
-        (async (url: string, init: any) => isDown && url.includes('/command/') ? respond(502) : mock(url, init)) as any);
+        (async (url: string, init: any) => isDown && url.includes('/commands/') ? respond(502) : mock(url, init)) as any);
       await vi.advanceTimersByTimeAsync(130_000);
       expect(onSlow).toHaveBeenCalledTimes(1);
       isDown = false;
@@ -360,11 +360,12 @@ describe('comments utility', () => {
     });
 
     it.each([
-      ['no identity', { identity: respond(404) }, 'identity'],
-      ['no app seed', { identity: respond(412) }, 'identity'],
-      ['an identity that can not be checked', { identity: respond(200, { identity: ME, valid: true, key_status: 'unresolved' }) }, 'Try again later'],
-      ['a rotated key', { identity: respond(200, { identity: ME, valid: true, key_status: 'superseded' }) }, 'identity'],
-      ['an AntTP that can not sign PNRs', { canSign: false }, 'can\'t sign comments']
+      ['no identity', { identity: respond(200, { items: [] }) }, 'found none'],
+      ['a broken identity chain', { identity: respond(409) }, 'can\'t be used'],
+      ['an older AntTP without /identities', { identity: respond(404) }, '0.27.53'],
+      ['an identity that can not be checked', { identity: respond(200, { items: [{ identity: ME, valid: true, key_status: 'unresolved' }] }) }, 'Try again later'],
+      ['a rotated key', { identity: respond(200, { items: [{ identity: ME, valid: true, key_status: 'superseded' }] }) }, 'can\'t be used'],
+      ['an AntTP that can not sign PNRs', { canSign: false }, '0.27.53']
     ])('publishes nothing with %s', async (_, options, error) => {
       const mock = anttp({}, options as any);
       const result = await publish(mock);

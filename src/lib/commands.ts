@@ -122,7 +122,7 @@ export async function followCommands(
 /** A command, or why there is none. Undefined if it could not be checked for now. */
 async function getCommand(id: string, fetchFn: typeof fetch): Promise<Command | 'unlisted' | 'refused' | undefined> {
   try {
-    const res = await apiFetch(apiUrl('command', id), { headers: { 'accept': 'application/json' } }, fetchFn);
+    const res = await apiFetch(apiUrl('commands', id), { headers: { 'accept': 'application/json' } }, fetchFn);
     if (res.status === 404) return 'unlisted';
     return res.ok ? await res.json() : undefined;
   } catch (e) {

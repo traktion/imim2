@@ -1,0 +1,34 @@
+As an IMIM user
+I want IMIM to call AntTP's REST API at its new plural paths
+So that it keeps working once AntTP renames them
+
+## Background
+
+traktion/AntTP#389 renames the REST endpoints that hold a collection. The old paths then get a `404`.
+
+## Changes
+
+| Now | New | Where |
+|---|---|---|
+| `/multipart/archive/{name}` | `/multipart/archives/{name}` | `src/lib/blog.ts` |
+| `/archive/{name}` | `/archives/{name}` | `src/lib/blog.ts` |
+| `/pointer/{name}` | `/pointers/{name}` | `src/lib/comments.ts` |
+| `/command/{id}` | `/commands/{id}` | `src/lib/comments.ts` |
+| `GET /identity` | `GET /identities/app`, if AntTP goes with that suggestion | `src/lib/comments.ts` |
+
+`/pnr` and `/api-docs/openapi.json` don't change.
+
+Given an AntTP that has the new paths
+When a blog is written or published, or comments are read or posted
+Then they work as before
+
+## Notes
+
+- Check the final paths in traktion/AntTP#389 before starting, and release the two together.
+- Older versions of AntTP don't have the new paths, so update the version that IMIM asks for in the README and in `requireSigning`.
+- Update the tests, whose mocks have the old paths. Don't edit the specs of completed issues.
+
+## Amendments
+
+- Per traktion/AntTP#389 (merged in PR #404, AntTP 0.27.53), `GET /identities` was kept instead of `GET /identities/app`, returning `IdentityList` (`{ "items": [...] }`), with `200 { "items": [] }` when no app key or identity exists and `409 Conflict` on a broken chain. `requireIdentity` in `src/lib/comments.ts` was updated to call `GET /identities`, read `items`, treat an empty list as no identity, and treat `404` as an AntTP version older than `0.27.53`.
+- Since #36 (PR #43) moved command polling to `src/lib/commands.ts` and added `/command?limit=1` / permission checks in `src/lib/api.ts`, those callers were updated to `/commands` and `/commands/{id}` as well.

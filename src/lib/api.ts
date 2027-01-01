@@ -48,12 +48,12 @@ async function permissionError(fetchFn: typeof fetch): Promise<{ state?: string;
  * `/permissions` isn't enough, as the browser only asks the user once a request was refused.
  */
 export async function requirePermission(fetchFn: typeof fetch = fetch): Promise<void> {
-  await apiFetch(`${apiUrl('command')}?limit=1`, { headers: { 'accept': 'application/json' }, cache: 'no-store' }, fetchFn);
+  await apiFetch(`${apiUrl('commands')}?limit=1`, { headers: { 'accept': 'application/json' }, cache: 'no-store' }, fetchFn);
 }
 
 /** Whether AntTP only answers a request for apps that the user has allowed. */
 function needsPermission(url: string, init?: RequestInit): boolean {
-  return !['GET', 'HEAD'].includes(init?.method ?? 'GET') || url.startsWith(apiUrl('command'));
+  return !['GET', 'HEAD'].includes(init?.method ?? 'GET') || url.startsWith(apiUrl('commands'));
 }
 
 /**

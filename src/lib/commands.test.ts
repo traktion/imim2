@@ -6,7 +6,7 @@ const respond = (status: number, body: unknown = {}) => ({ ok: status < 400, sta
 /** AntTP that answers each check of a command with the next of its responses, and then repeats the last. */
 function anttp(commands: Record<string, any[]>) {
   return vi.fn(async (url: string) => {
-    const responses = commands[url.replace('//v1.rest.api/command/', '')];
+    const responses = commands[url.replace('//v1.rest.api/commands/', '')];
     const response = responses.length > 1 ? responses.shift() : responses[0];
     if (response instanceof Error) throw response;
     return typeof response === 'number' ? respond(response) : respond(200, response);

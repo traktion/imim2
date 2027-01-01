@@ -225,7 +225,7 @@ async function scanThread(
  * but the PNR wasn't uploaded, which must not end the thread.
  */
 async function nameStatus(name: string, fetchFn: typeof fetch): Promise<number> {
-  const res = await apiFetch(apiUrl('pointer', name), { headers: { 'accept': 'application/json', 'x-data-seed': 'resolver' } }, fetchFn);
+  const res = await apiFetch(apiUrl('pointers', name), { headers: { 'accept': 'application/json', 'x-data-seed': 'resolver' } }, fetchFn);
   return res.ok || res.status >= 500 ? res.status : 404;
 }
 
@@ -386,14 +386,22 @@ async function createPnr(pnr: object, fetchFn: typeof fetch): Promise<{ status: 
 
 /** Comments are signed with the identity of AntTP's app key. */
 async function requireIdentity(fetchFn: typeof fetch): Promise<string | undefined> {
-  const res = await apiFetch(apiUrl('identity'), { headers: { 'accept': 'application/json' } }, fetchFn);
-  const identity = res.ok ? await res.json() : undefined;
-  if (res.status >= 500 || identity?.key_status === 'unresolved') {
+  const res = await apiFetch(apiUrl('identities'), { headers: { 'accept': 'application/json' } }, fetchFn);
+  if (res.status >= 500) {
     throw new Error('Your identity could not be checked. Try again later');
   }
   if (res.status === 404) {
+    throw new Error('This version of AntTP is too old. Update it to 0.27.53 or later');
+  }
+  const body = res.ok ? await res.json() : undefined;
+  const items = Array.isArray(body?.items) ? body.items : undefined;
+  if (res.ok && items?.length === 0) {
     // AntTP can also miss one for a while after it was created
     throw new Error('Comments are signed with your identity, and AntTP found none for its app key. Create one in AntTP, or try again in a minute if you have one');
+  }
+  const identity = items?.find((item: any) => item?.valid && item.key_status === 'current') ?? items?.[0];
+  if (identity?.key_status === 'unresolved') {
+    throw new Error('Your identity could not be checked. Try again later');
   }
   if (!identity?.valid || identity.key_status !== 'current') {
     throw new Error('Comments are signed with your identity, and the one of AntTP\'s app key can\'t be used. Check it in AntTP');
@@ -406,6 +414,6 @@ async function requireSigning(fetchFn: typeof fetch) {
   const res = await apiFetch(apiUrl('api-docs', 'openapi.json'), undefined, fetchFn);
   const api = res.ok ? await res.json() : undefined;
   if (!api?.components?.schemas?.PnrZone?.properties?.is_signed) {
-    throw new Error('This version of AntTP can\'t sign comments. Update it to 0.27.34 or later');
+    throw new Error('This version of AntTP can\'t sign comments. Update it to 0.27.53 or later');
   }
 }

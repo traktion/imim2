@@ -27,7 +27,7 @@ describe('blog', () => {
       const mockFetch = vi.fn().mockResolvedValue(listing);
       expect(await articleExists('traktion', 'My trip!', mockFetch as any)).toBe(true);
       expect(await articleExists('traktion', 'My trips', mockFetch as any)).toBe(false);
-      expect(mockFetch.mock.calls[0][0]).toBe('//v1.rest.api/archive/traktion');
+      expect(mockFetch.mock.calls[0][0]).toBe('//v1.rest.api/archives/traktion');
     });
 
     it("fails if it can't tell", async () => {
@@ -44,7 +44,7 @@ describe('blog', () => {
 
       expect(mockFetch).toHaveBeenCalledTimes(2);
       const [url, init] = mockFetch.mock.calls[0];
-      expect(url).toBe('//v1.rest.api/multipart/archive/traktion');
+      expect(url).toBe('//v1.rest.api/multipart/archives/traktion');
       expect(init).toMatchObject({ method: 'PUT', headers: { 'x-store-type': 'disk' } });
       const file = init.body.get('files');
       expect(file.name).toBe('hello.md');
@@ -67,7 +67,7 @@ describe('blog', () => {
       });
       await expect(saveArticle('traktion', 'a', '![x](used-1.png)', [new File(['1'], 'used-1.png')], undefined, mockFetch as any))
         .rejects.toMatchObject({ reason: 'undecided' });
-      expect(mockFetch.mock.calls.map(([url]) => url)).toEqual(['//v1.rest.api/command?limit=1', '//v1.rest.api/permissions']);
+      expect(mockFetch.mock.calls.map(([url]) => url)).toEqual(['//v1.rest.api/commands?limit=1', '//v1.rest.api/permissions']);
     });
 
     it('uploads nothing without a usable name', async () => {
@@ -88,7 +88,7 @@ describe('blog', () => {
     function anttp(options: { archive?: any; pointer?: any; commands?: Record<string, any>; addresses?: string[]; lookups?: any[] } = {}) {
       const addresses = [...(options.addresses ?? [ADDRESS])];
       return vi.fn(async (url: string, init: any = {}) => {
-        if (url.includes('/command/')) return options.commands?.[url.split('/').pop()!] ?? ok({ state: 'COMPLETED' });
+        if (url.includes('/commands/')) return options.commands?.[url.split('/').pop()!] ?? ok({ state: 'COMPLETED' });
         if (init.method === 'POST') return options.archive ?? ok({ address: ADDRESS, command_ids: ['1'] });
         if (init.method === 'PATCH') return options.pointer ?? ok({ command_ids: ['2'] });
         if (options.lookups?.length) return options.lookups.shift();
@@ -104,7 +104,7 @@ describe('blog', () => {
       expect(await publish(mock, (status) => statuses.push(status))).toEqual({ state: 'published' });
 
       expect(requests(mock)).toEqual([
-        'GET /pnr/traktion', 'POST /archive/traktion', 'GET /command/1', 'GET /pnr/traktion', 'PATCH /pnr/traktion', 'GET /command/2'
+        'GET /pnr/traktion', 'POST /archives/traktion', 'GET /commands/1', 'GET /pnr/traktion', 'PATCH /pnr/traktion', 'GET /commands/2'
       ]);
       expect(mock.mock.calls[1][1].headers).toMatchObject({ 'x-store-type': 'network' });
       expect(mock.mock.calls[4]).toEqual(pointerUpdate('network'));
