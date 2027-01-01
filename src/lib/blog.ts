@@ -16,7 +16,7 @@ export function isAddress(value: string): boolean {
 export async function articleExists(name: string, title: string, fetchFn: typeof fetch = fetch): Promise<boolean> {
   requireName(name);
   const fileName = articleFileName(title);
-  const res = await apiFetch(apiUrl('archive', name), { headers: { 'accept': 'application/json' } }, fetchFn);
+  const res = await apiFetch(apiUrl('archives', name), { headers: { 'accept': 'application/json' } }, fetchFn);
   if (!res.ok) throw new Error(`Failed to check for an article with this name (${res.status})`);
   const { items } = await res.json();
   if (!Array.isArray(items)) throw new Error('Failed to check for an article with this name: AntTP gave no list of files');
@@ -47,7 +47,7 @@ export async function saveArticle(
   const body = new FormData();
   body.append('files', new File([markdown], fileName, { type: 'text/markdown' }), fileName);
   for (const file of used) body.append('files', file, file.name);
-  const res = await apiFetch(apiUrl('multipart', 'archive', name), {
+  const res = await apiFetch(apiUrl('multipart', 'archives', name), {
     method: 'PUT',
     headers: { 'accept': 'application/json', 'x-store-type': 'disk' },
     body
@@ -94,7 +94,7 @@ export async function publishBlog(
 
   onStatus({ step: 'upload', message: 'sending to AntTP' });
   const before = await currentAddress(name, fetchFn);
-  const res = await apiFetch(apiUrl('archive', name), {
+  const res = await apiFetch(apiUrl('archives', name), {
     method: 'POST',
     headers: { 'accept': 'application/json', 'x-store-type': 'network' }
   }, fetchFn);

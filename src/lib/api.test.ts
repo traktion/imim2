@@ -63,7 +63,7 @@ describe('api', () => {
     });
 
     it('also checks for commands, but not for other reads, as they need no permission', async () => {
-      await expect(write(state('undecided'), '//v1.rest.api/command/1', {}).result).rejects.toMatchObject({ reason: 'undecided' });
+      await expect(write(state('undecided'), '//v1.rest.api/commands/1', {}).result).rejects.toMatchObject({ reason: 'undecided' });
       const read = write(state('undecided'), '//v1.rest.api/pnr/a', {});
       await expect(read.result).rejects.toMatchObject({ reason: 'network' });
       expect(read.mock).toHaveBeenCalledTimes(1);
@@ -75,7 +75,7 @@ describe('api', () => {
         throw new TypeError('Failed to fetch');
       });
       await expect(requirePermission(refused as any)).rejects.toMatchObject({ reason: 'undecided' });
-      expect(refused.mock.calls[0][0]).toBe('//v1.rest.api/command?limit=1');
+      expect(refused.mock.calls[0][0]).toBe('//v1.rest.api/commands?limit=1');
       await expect(requirePermission(vi.fn().mockResolvedValue({ ok: true, status: 200 }) as any)).resolves.toBeUndefined();
     });
   });

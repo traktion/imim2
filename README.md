@@ -47,7 +47,7 @@ npm run preview
 
 To resolve addresses and publish content, run a local AntTP instance and set it as the HTTP proxy of your browser (`localhost:18888` by default). chromium-anttp does this already. Without it, network operations in the app will fail.
 
-IMIM calls AntTP's REST API at `//v1.rest.api`, a host that only exists inside AntTP. This needs an AntTP build that has the API there, rather than at `/anttp-0`.
+IMIM calls AntTP's REST API at `//v1.rest.api`, a host that only exists inside AntTP. This needs AntTP 0.27.53 or later, which serves the API there at its plural paths.
 
 ### Allow IMIM to use the API
 
@@ -76,7 +76,7 @@ IMIM tells you when it isn't allowed to write, and keeps what you wrote so that 
 
 Comments are `TXT` records in signed [PNRs](https://github.com/traktion/AntTP/blob/master/docs/data_types/pnr.md#signed-zones). Each comment has a PNR of its own, numbered in the order that they were added. To write them:
 
-- AntTP must be 0.27.34 or later, as earlier versions can't sign PNRs.
+- AntTP must be 0.27.53 or later.
 - The app key of AntTP needs an [identity](https://github.com/traktion/AntTP/blob/master/docs/data_types/identity.md#creating-an-identity).
 - The blog must be opened by its name, not by its address.
 
